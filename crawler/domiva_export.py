@@ -121,7 +121,6 @@ def transform_chain(
     """Vrati (broj_redaka_cijena, broj_poslovnica)."""
     products = {p["product_id"]: p for p in read_csv(src / "products.csv")}
     raw_stores = read_csv(src / "stores.csv")
-    raw_prices = read_csv(src / "prices.csv")
 
     store_rows: list[dict] = []
     for s in raw_stores:
@@ -141,41 +140,50 @@ def transform_chain(
             }
         )
 
-    seen: set[tuple[str, str]] = set()
-    price_rows: list[dict] = []
-    for pr in raw_prices:
-        key = (pr["store_id"].strip(), pr["product_id"].strip())
-        if key in seen:  # senkov prices.csv zna ponoviti isti redak
-            continue
-        seen.add(key)
-        prod = products.get(pr["product_id"])
-        if prod is None:
-            continue
-        price = to_float(pr.get("price"))
-        if price is None or price < 0 or price > 10_000:
-            continue
-        price_rows.append(
-            {
-                "store_code": pr["store_id"].strip(),
-                "external_code": pr["product_id"].strip(),
-                "ean": clean_ean(prod.get("barcode")),
-                "name": (prod.get("name") or "").strip()[:500] or prod["product_id"],
-                "brand": (none_if_blank(prod.get("brand")) or None),
-                "net_quantity": positive_or_none(prod.get("quantity")),
-                "unit": norm_unit(prod.get("unit")),
-                "category_raw": none_if_blank(prod.get("category")),
-                "price": price,
-                "unit_price": to_float(pr.get("unit_price")),
-                "special_price": to_float(pr.get("special_price")),
-                "best_price_30": to_float(pr.get("best_price_30")),
-                "anchor_price": to_float(pr.get("anchor_price")),
-            }
-        )
-
     dest = out_root / "raw" / date / chain
     write_ndjson_gz(dest / "stores.ndjson.gz", store_rows)
-    write_ndjson_gz(dest / "prices.ndjson.gz", price_rows)
-    return len(price_rows), len(store_rows)
+
+    # Cijene se čitaju i pišu redak po redak: Plodine imaju ~6 M redaka, pa učitavanje cijelog
+    # prices.csv (i još jedne kopije za izlaz) treba >7 GB — više nego GitHubov runner ima.
+    seen: set[str] = set()
+    broj = 0
+    prices_csv = src / "prices.csv"
+    dest.mkdir(parents=True, exist_ok=True)
+    with gzip.open(dest / "prices.ndjson.gz", "wt", encoding="utf-8") as out:
+        if prices_csv.exists():
+            with prices_csv.open(newline="", encoding="utf-8") as f:
+                for pr in csv.DictReader(f):
+                    store_id = pr["store_id"].strip()
+                    product_id = pr["product_id"].strip()
+                    key = store_id + "\t" + product_id
+                    if key in seen:  # senkov prices.csv zna ponoviti isti redak
+                        continue
+                    seen.add(key)
+                    prod = products.get(pr["product_id"])
+                    if prod is None:
+                        continue
+                    price = to_float(pr.get("price"))
+                    if price is None or price < 0 or price > 10_000:
+                        continue
+                    row = {
+                        "store_code": store_id,
+                        "external_code": product_id,
+                        "ean": clean_ean(prod.get("barcode")),
+                        "name": (prod.get("name") or "").strip()[:500] or prod["product_id"],
+                        "brand": (none_if_blank(prod.get("brand")) or None),
+                        "net_quantity": positive_or_none(prod.get("quantity")),
+                        "unit": norm_unit(prod.get("unit")),
+                        "category_raw": none_if_blank(prod.get("category")),
+                        "price": price,
+                        "unit_price": to_float(pr.get("unit_price")),
+                        "special_price": to_float(pr.get("special_price")),
+                        "best_price_30": to_float(pr.get("best_price_30")),
+                        "anchor_price": to_float(pr.get("anchor_price")),
+                    }
+                    out.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
+                    out.write("\n")
+                    broj += 1
+    return broj, len(store_rows)
 
 
 def notify_ready(chain: str, date: str, price_rows: int, store_rows: int) -> None:

@@ -79,12 +79,21 @@ jobs:
         run: |
           python3 -c "import json,os; json.dump({'dnevno': ['live'], 'live': {'url': os.environ['URL'], 'kljuc': os.environ['KLJUC']}}, open('pomocnica/ciljevi.json', 'w'))"
 
-      # Plodine (6 M cijena) treba više memorije nego što besplatni runner ima (7 GB) — dodaje se swap.
-      - name: Više memorije (swap 16 GB)
+      # Crawler za Plodine (6 M cijena) drži sve poslovnice u memoriji (~8–10 GB), a besplatni privatni
+      # runner ima 7 GB RAM-a — dodaje se swap koliko disk dopušta (uz 4 GB rezerve za cjenike).
+      - name: Više memorije (swap)
         if: steps.sat.outputs.kreni == '1'
         run: |
+          free -m; df -h / /mnt 2>/dev/null || true
           sudo swapoff -a || true
-          sudo fallocate -l 16G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile >/dev/null && sudo swapon /mnt/swapfile
+          sudo rm -f /swapfile /mnt/swapfile || true
+          DIR=/; [ -d /mnt ] && [ "$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9)" -gt "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" ] && DIR=/mnt
+          SLOBODNO=$(df --output=avail -BG "$DIR" | tail -1 | tr -dc 0-9)
+          GB=$(( SLOBODNO - 4 )); [ "$GB" -gt 12 ] && GB=12
+          if [ "$GB" -ge 2 ]; then
+            sudo fallocate -l ${GB}G "$DIR/swap-domiva" && sudo chmod 600 "$DIR/swap-domiva" && sudo mkswap "$DIR/swap-domiva" >/dev/null && sudo swapon "$DIR/swap-domiva"
+            echo "swap ${GB} GB na $DIR"
+          fi
           free -m
 
       - name: Povuci cjenike i pošalji promjene na domiva.hr
