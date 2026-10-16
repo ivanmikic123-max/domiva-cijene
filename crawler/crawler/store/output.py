@@ -175,6 +175,59 @@ def save_chain(chain_path: Path, stores: list[Store]):
     save_csv(chain_path / "prices.csv", price_list, PRICE_COLUMNS)
 
 
+def _csv_red(row: dict) -> dict:
+    return {k: normalize_whitespace(str(v).strip()) if v is not None else "" for k, v in row.items()}
+
+
+def save_chain_iter(chain_path: Path, stores) -> tuple[int, int, int]:
+    """
+    Kao save_chain, ali za poslovnice koje dolaze jedna po jedna (Domiva, manje memorije).
+
+    Cijene svake poslovnice odmah idu u privremenu datoteku; na kraju se spoje redom
+    store_id, pa su stores.csv, products.csv i prices.csv isti kao iz save_chain.
+    Vraća (broj poslovnica, broj različitih proizvoda, broj cijena).
+    """
+    makedirs(chain_path, exist_ok=True)
+    dijelovi = chain_path / ".cijene-po-poslovnici"
+    makedirs(dijelovi, exist_ok=True)
+    store_list: list[dict] = []
+    product_map: dict[str, dict] = {}
+    product_ids: set = set()
+    datoteke: list[tuple[str, Path]] = []
+    n_prices = 0
+
+    for store in stores:
+        s_list, p_list, price_list = transform_products([store])
+        store_list.extend(s_list)
+        for p in p_list:  # prva pojava proizvoda u lancu pobjeđuje, kao u transform_products
+            product_map.setdefault(f"{store.chain}:{p['product_id']}", p)
+            product_ids.add(p["product_id"])
+        price_list.sort(key=lambda x: str(x["product_id"]))
+        dio = dijelovi / f"{len(datoteke):05d}.csv"
+        with open(dio, "w", newline="") as f:
+            writer = DictWriter(f, fieldnames=PRICE_COLUMNS)
+            for row in price_list:
+                writer.writerow(_csv_red(row))
+        datoteke.append((str(store.store_id), dio))
+        n_prices += len(price_list)
+        store.items = []  # oslobodi memoriju prije sljedeće poslovnice
+
+    store_list.sort(key=lambda x: str(x["store_id"]))
+    product_list = sorted(product_map.values(), key=lambda x: str(x["product_id"]))
+    save_csv(chain_path / "stores.csv", store_list, STORE_COLUMNS)
+    save_csv(chain_path / "products.csv", product_list, PRODUCT_COLUMNS)
+    if n_prices:
+        with open(chain_path / "prices.csv", "w", newline="") as out:
+            DictWriter(out, fieldnames=PRICE_COLUMNS).writeheader()
+            for _, dio in sorted(datoteke, key=lambda x: x[0]):
+                with open(dio, newline="") as f:
+                    out.write(f.read())
+    for _, dio in datoteke:
+        dio.unlink()
+    dijelovi.rmdir()
+    return len(store_list), len(product_ids), n_prices
+
+
 def copy_archive_info(path: Path):
     archive_info = open(Path(__file__).parent / "archive-info.txt", "r").read()
     with open(path / "archive-info.txt", "w") as f:

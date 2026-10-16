@@ -1,7 +1,9 @@
 import datetime
 import logging
 import re
-from typing import Optional
+from tempfile import NamedTemporaryFile
+from typing import Iterator, Optional
+from zipfile import ZipFile
 
 
 from .base import BaseCrawler
@@ -209,6 +211,52 @@ class PlodineCrawler(BaseCrawler):
             stores[store.store_id] = (published, store)
 
         return [store for _, store in stores.values()]
+
+    def iter_stores(self, date: datetime.date) -> Iterator[Store]:
+        """
+        Isto što i get_all_products, ali poslovnicu po poslovnicu (Domiva).
+
+        Svih ~155 poslovnica s ~6 M cijena odjednom treba ~15 GB memorije, a GitHubov
+        besplatni runner ima 7 GB. Za svaku poslovnicu i dalje pobjeđuje najnovija
+        datoteka tog dana koja se uspješno pročita; poslovnice dolaze redom prve
+        pojave u ZIP-u, kao u get_all_products.
+        """
+        zip_url = self.get_index(date)
+        with NamedTemporaryFile(mode="w+b") as temp_zip:
+            self.fetch_binary(zip_url, temp_zip)
+            temp_zip.seek(0)
+            with ZipFile(temp_zip, "r") as zip_fp:
+                # store_id -> kandidati (objava, redni broj u ZIP-u, datoteka)
+                kandidati: dict[str, list[tuple[datetime.datetime, int, str]]] = {}
+                for n, info in enumerate(zip_fp.infolist()):
+                    filename = info.filename
+                    if not filename.endswith(".csv"):
+                        continue
+                    published = self.parse_file_timestamp(filename)
+                    if published is None:
+                        logger.warning(f"Skipping CSV {filename}: no timestamp in filename")
+                        continue
+                    if published.date() != date:
+                        continue
+                    store = self.parse_store_from_filename(filename)
+                    if not store:
+                        logger.warning(f"Skipping CSV {filename} due to store parsing failure")
+                        continue
+                    kandidati.setdefault(store.store_id, []).append((published, n, filename))
+
+                for store_id, popis in kandidati.items():
+                    # najnovija prva; kod iste objave prva u ZIP-u (kao `>=` u get_all_products)
+                    for published, _, filename in sorted(popis, key=lambda x: (-x[0].timestamp(), x[1])):
+                        store = self.parse_store_from_filename(filename)
+                        try:
+                            with zip_fp.open(filename) as fp:
+                                products = self.parse_csv(fp.read().decode("utf-8"), delimiter=";")
+                        except Exception as e:
+                            logger.error(f"Error processing CSV {filename}: {e}", exc_info=True)
+                            continue
+                        store.items = products
+                        yield store
+                        break
 
     def fix_product_data(self, data: dict) -> dict:
         """Mirror the promotional price for the NN 101/2026 format."""

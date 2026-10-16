@@ -24,7 +24,7 @@ from crawler.store.lidl import LidlCrawler
 from crawler.store.lorenco import LorencoCrawler
 from crawler.store.metro import MetroCrawler
 from crawler.store.ntl import NtlCrawler
-from crawler.store.output import copy_archive_info, create_archive, save_chain
+from crawler.store.output import copy_archive_info, create_archive, save_chain, save_chain_iter
 from crawler.store.plodine import PlodineCrawler
 from crawler.store.ribola import RibolaCrawler
 from crawler.store.roto import RotoCrawler
@@ -107,6 +107,33 @@ def crawl_chain(chain: str, date: datetime.date, path: Path) -> CrawlResult:
 
     crawler = crawler_class()
     t0 = time()
+
+    # Domiva: lanci s iter_stores (Plodine) zapisuju se poslovnicu po poslovnicu, bez
+    # držanja cijelog lanca u memoriji. Izlaz je isti kao iz save_chain.
+    if hasattr(crawler, "iter_stores"):
+        try:
+            n_stores, n_products, n_prices = save_chain_iter(path, crawler.iter_stores(date))
+        except CrawlerBlocked as err:
+            logger.error(
+                f"Blocked while crawling {chain} for {date:%Y-%m-%d}, "
+                f"discarding the run: {err}"
+            )
+            return CrawlResult()
+        except Exception as err:
+            logger.error(
+                f"Error crawling {chain} for {date:%Y-%m-%d}: {err}", exc_info=True
+            )
+            return CrawlResult()
+        if not n_stores:
+            logger.error(f"No stores imported for {chain} on {date}")
+            return CrawlResult()
+        return CrawlResult(
+            elapsed_time=time() - t0,
+            n_stores=n_stores,
+            n_products=n_products,
+            n_prices=n_prices,
+        )
+
     try:
         stores = crawler.get_all_products(date)
     except CrawlerBlocked as err:

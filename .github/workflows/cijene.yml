@@ -79,8 +79,8 @@ jobs:
         run: |
           python3 -c "import json,os; json.dump({'dnevno': ['live'], 'live': {'url': os.environ['URL'], 'kljuc': os.environ['KLJUC']}}, open('pomocnica/ciljevi.json', 'w'))"
 
-      # Crawler za Plodine (6 M cijena) drži sve poslovnice u memoriji (~8–10 GB), a besplatni privatni
-      # runner ima 7 GB RAM-a — dodaje se swap koliko disk dopušta (uz 4 GB rezerve za cjenike).
+      # Plodine se od 16.10. zapisuju poslovnicu po poslovnicu (~0,5 GB umjesto ~15 GB); swap do 6 GB je
+      # samo rezerva za ostale velike lance (runner: 7 GB RAM-a, ~14 GB diska).
       - name: Više memorije (swap)
         if: steps.sat.outputs.kreni == '1'
         run: |
@@ -89,7 +89,7 @@ jobs:
           sudo rm -f /swapfile /mnt/swapfile || true
           DIR=/; [ -d /mnt ] && [ "$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9)" -gt "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" ] && DIR=/mnt
           SLOBODNO=$(df --output=avail -BG "$DIR" | tail -1 | tr -dc 0-9)
-          GB=$(( SLOBODNO - 4 )); [ "$GB" -gt 12 ] && GB=12
+          GB=$(( SLOBODNO - 5 )); [ "$GB" -gt 6 ] && GB=6
           if [ "$GB" -ge 2 ]; then
             sudo fallocate -l ${GB}G "$DIR/swap-domiva" && sudo chmod 600 "$DIR/swap-domiva" && sudo mkswap "$DIR/swap-domiva" >/dev/null && sudo swapon "$DIR/swap-domiva"
             echo "swap ${GB} GB na $DIR"
