@@ -1,0 +1,11 @@
+name: test-ftp (privremeno)
+on: workflow_dispatch
+permissions: {}
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          curl -s https://api.ipify.org; echo
+          for h in domiva.hr srv8.kuhada.net 159.69.57.213; do for p in 21 22 443 8443; do timeout 8 bash -c "</dev/tcp/$h/$p" 2>/dev/null && echo "$h:$p OTVOREN" || echo "$h:$p zatvoren"; done; done
