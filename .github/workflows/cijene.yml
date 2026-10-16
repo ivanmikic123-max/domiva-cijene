@@ -9,6 +9,11 @@ on:
     - cron: '5 7 * * *'
     - cron: '5 8 * * *'
   workflow_dispatch:
+    inputs:
+      lanci:
+        description: 'Samo ovi lanci (zarezom, npr. dm,studenac). Prazno = uobičajeno (svi, ili samo oni koji danas još fale).'
+        required: false
+        default: ''
 
 concurrency:
   group: cijene
@@ -76,7 +81,11 @@ jobs:
 
       - name: Povuci cjenike i pošalji promjene na domiva.hr
         if: steps.sat.outputs.kreni == '1'
-        run: bash pomocnica/dnevno.sh
+        env:
+          DOMIVA_CHAINS: ${{ inputs.lanci }}
+        run: |
+          [ -z "$DOMIVA_CHAINS" ] && unset DOMIVA_CHAINS
+          bash pomocnica/dnevno.sh
 
       - name: Zatvori bazu stanja
         if: steps.sat.outputs.kreni == '1' && !cancelled()
