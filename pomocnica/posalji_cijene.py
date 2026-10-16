@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""
+Kućna pomoćnica — šalje dnevne promjene cjenika s Maca na domiva.hr.
+
+Crawler (~/domiva/alati/crawler) svako jutro zapiše cijeli cjenik svakog lanca u
+  <sirovo>/<datum>/<lanac>/{prices,stores}.ndjson.gz   (~5–7 milijuna redaka dnevno).
+Toliko se ne može slati na hosting svaki dan, pa ova skripta drži lokalnu kopiju
+onoga što server već ima (stanje-<cilj>.sqlite), izračuna razliku i pošalje samo nju,
+u gzip paketima, na /cron/pomocnica-uvoz.php.
+
+Ako se išta prekine, lokalna kopija se ne mijenja; sljedeće pokretanje pošalje iste
+promjene ponovno (sve operacije na serveru su idempotentne). Ako se brojevi na serveru
+ne slažu s lokalnom kopijom, lanac ide punim uvozom.
+
+  python3 alati/pomocnica/posalji_cijene.py --cilj lokalno [--datum 2026-10-13] [--lanci konzum,spar] [--puni]
+
+Ciljevi i ključevi su u alati/pomocnica/ciljevi.json (NE dizati na server).
+Bez vanjskih biblioteka — samo standardni Python 3.9.
+"""
+
+import argparse
+import csv
+import datetime as dt
+import gzip
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.request
+from decimal import Decimal, ROUND_HALF_UP
+
+OVDJE = os.path.dirname(os.path.abspath(__file__))
+ALATI = os.path.dirname(OVDJE)                       # ~/domiva/alati
+CRAWLER = os.path.join(ALATI, "crawler")
+SIROVO = os.path.join(ALATI, "cjenici", "raw")
+LOG_CRAWLERA = os.path.join(ALATI, "cjenici", "cjenici.log")
+KOORDINATE = os.path.join(CRAWLER, "enrichment", "stores.csv")
+
+# Lorenco i Brodokomerc namjerno izostavljeni (Ivan 16.10.2026.). dm je zadnji — cjenik objavi tek ~08:30–09:00.
+LANCI = [
+    "boso", "branka", "bure", "djelo_vodice", "dukat", "eurospin",
+    "gavranovic", "jadranka_trgovina", "kaufland", "konzum", "ktc", "lidl", "metro",
+    "ntl", "plodine", "ribola", "roto", "spar", "stanic", "stridon", "studenac", "tommy",
+    "trgocentar", "trgovina-krk", "vrutak", "zabac", "dm",
+]
+OPERACIJA_PO_PAKETU = 20000
+JEDINICE = {"g", "kg", "ml", "l", "kom"}
+
+
+def ispis(poruka):
+    print(f"{dt.datetime.now():%H:%M:%S} {poruka}", flush=True)
+
+
+def centi(v):
+    """Decimalni euri iz crawlera → cijeli centi (bez grešaka plutajućeg zareza).
+    0 nije cijena: KTC i Eurospin upisuju 0 u akcijsku kad akcije nema, a poneki artikl ima i
+    redovnu 0 — sve to je „nepoznato" (None), inače bi artikl ispao besplatan."""
+    if v is None or v == "":
+        return None
+    try:
+        c = int((Decimal(str(v)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except Exception:
+        return None
+    return c if c > 0 else None
+
+
+# ---------------------------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------------------------
+
+class Server:
+    def __init__(self, url, kljuc):
+        self.url = url
+        self.kljuc = kljuc
+
+    def zahtjev(self, korak, tijelo=None, gzip_tijelo=None, upit=None, pokusaja=4):
+        q = {"korak": korak}
+        q.update(upit or {})
+        url = self.url + "?" + "&".join(f"{k}={v}" for k, v in q.items())
+        zaglavlja = {"X-Kljuc": self.kljuc, "User-Agent": "domiva-pomocnica-uvoz/1"}
+        podaci = None
+        if gzip_tijelo is not None:
+            podaci = gzip_tijelo
+            zaglavlja["Content-Type"] = "application/octet-stream"
+        elif tijelo is not None:
+            podaci = json.dumps(tijelo).encode()
+            zaglavlja["Content-Type"] = "application/json"
+        zadnja = None
+        for p in range(pokusaja):
+            try:
+                req = urllib.request.Request(url, data=podaci, headers=zaglavlja,
+                                             method="POST" if podaci is not None else "GET")
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    return json.loads(r.read().decode())
+            except urllib.error.HTTPError as e:
+                tekst = e.read().decode(errors="replace")[:300]
+                zadnja = f"HTTP {e.code}: {tekst}"
+                if e.code in (400, 403, 404, 409):
+                    break  # ponavljanje ne pomaže
+            except Exception as e:  # mreža, timeout
+                zadnja = str(e)
+            time.sleep(3 * (p + 1))
+        raise RuntimeError(f"{korak}: {zadnja}")
+
+
+# ---------------------------------------------------------------------------
+# Lokalno stanje (= ono što server ima)
+# ---------------------------------------------------------------------------
+
+def otvori_stanje(put):
+    db = sqlite3.connect(put, isolation_level=None)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=NORMAL")
+    db.execute("PRAGMA temp_store=MEMORY")
+    db.execute("PRAGMA cache_size=-200000")
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS cijene (
+      lanac TEXT, s TEXT, k TEXT, p INT, sp INT, up INT, b30 INT, a INT,
+      PRIMARY KEY (lanac, s, k)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS proizvodi (
+      lanac TEXT, k TEXT, meta TEXT, sazetak TEXT, cijena TEXT,
+      PRIMARY KEY (lanac, k)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS poslovnice (
+      lanac TEXT, k TEXT, meta TEXT, PRIMARY KEY (lanac, k)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS lanci (lanac TEXT PRIMARY KEY, datum TEXT);
+    CREATE TABLE IF NOT EXISTS mapirano (lanac TEXT, k TEXT, PRIMARY KEY (lanac, k)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS geokod (kljuc TEXT PRIMARY KEY, lat REAL, lng REAL) WITHOUT ROWID;
+    """)
+    return db
+
+
+def ucitaj_koordinate():
+    k = {}
+    if not os.path.exists(KOORDINATE):
+        return k
+    with open(KOORDINATE, newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            try:
+                k[(r["chain_code"], r["code"])] = (float(r["lat"]), float(r["lon"]))
+            except (ValueError, KeyError):
+                pass
+    return k
+
+
+# Geokoder za poslovnice bez koordinata (samo nove, rijetko): na GitHubu javni photon.komoot.io (DOMIVA_PHOTON),
+# na Macu lokalni Docker. Ako ne radi, preskače se.
+PHOTON = os.environ.get("DOMIVA_PHOTON", "http://localhost:2322/api")
+_photon_radi = None
+
+
+def _photon(db, upit):
+    """Jedan upit Photonu (s pamćenjem). Vraća (lat, lng) ili (None, None)."""
+    global _photon_radi
+    red = db.execute("SELECT lat, lng FROM geokod WHERE kljuc = ?", (upit,)).fetchone()
+    if red:
+        return red
+    if _photon_radi is False:
+        return (None, None)
+    try:
+        url = PHOTON + "?limit=1&lang=default&q=" + urllib.request.quote(upit + ", Hrvatska")
+        zahtjev = urllib.request.Request(url, headers={"User-Agent": "domiva.hr kucna-pomocnica (info@domiva.hr)"})
+        with urllib.request.urlopen(zahtjev, timeout=10) as r:
+            f = (json.loads(r.read().decode()).get("features") or [None])[0]
+        _photon_radi = True
+    except Exception:
+        _photon_radi = False
+        return (None, None)
+    lat = lng = None
+    if f and (f.get("properties") or {}).get("countrycode") == "HR":
+        lng, lat = f["geometry"]["coordinates"]
+        if not (42 <= lat <= 47 and 13 <= lng <= 20):
+            lat = lng = None
+    db.execute("INSERT OR REPLACE INTO geokod VALUES (?,?,?)", (upit, lat, lng))
+    return (lat, lng)
+
+
+def _km(a, b):
+    import math
+    dlat = math.radians(b[0] - a[0])
+    dlng = math.radians(b[1] - a[1]) * math.cos(math.radians((a[0] + b[0]) / 2))
+    return 6371 * math.hypot(dlat, dlng)
+
+
+def geokodiraj(db, adresa, grad, postanski):
+    """
+    Adresa poslovnice → (lat, lng) preko lokalnog Photona. Prvo se nađe samo mjesto;
+    točna adresa vrijedi samo ako je unutar 25 km od njega (Photon zna naći istoimenu
+    ulicu na drugom kraju Hrvatske). Inače poslovnica dobiva koordinate mjesta.
+    """
+    mjesto = (None, None)
+    if grad:
+        mjesto = _photon(db, f"{postanski or ''} {grad}".strip())
+        if mjesto[0] is None and postanski:
+            mjesto = _photon(db, grad)
+    if adresa:
+        tocno = _photon(db, ", ".join(x for x in (adresa, postanski, grad) if x))
+        if tocno[0] is not None and (mjesto[0] is None and not grad or mjesto[0] is not None and _km(tocno, mjesto) <= 25):
+            return (round(tocno[0], 6), round(tocno[1], 6))
+    if mjesto[0] is not None:
+        return (round(mjesto[0], 6), round(mjesto[1], 6))
+    return (None, None)
+
+
+def poruka_pada(lanac, datum):
+    """Zadnja greška crawlera za lanac i datum iz cjenici.log (za prikaz u adminu)."""
+    if not os.path.exists(LOG_CRAWLERA):
+        return "nema cjenika"
+    zadnja = None
+    uzorak = re.compile(rf"^{datum} .*(ERROR|WARNING).*\b{re.escape(lanac)}\b")
+    with open(LOG_CRAWLERA, encoding="utf-8", errors="replace") as f:
+        for red in f:
+            if uzorak.search(red) and "chain-ready" not in red and "nema izlaza" not in red:
+                zadnja = red.strip()
+    if not zadnja:
+        return "nema cjenika"
+    # makni vremensku oznaku i ime loggera
+    return re.sub(r"^\S+ \S+:[^:]+:(ERROR|WARNING):", "", zadnja).strip()[:480]
+
+
+# ---------------------------------------------------------------------------
+# Jedan lanac
+# ---------------------------------------------------------------------------
+
+def ucitaj_dan(db, lanac, mapa, koord):
+    """Novi dnevni cjenik → privremene tablice t_c, t_p, t_s. Vraća broj cijena."""
+    # Pojedinačne naredbe, ne executescript — on bi potvrdio (COMMIT) otvorenu transakciju.
+    for sql in ("DROP TABLE IF EXISTS t_c", "DROP TABLE IF EXISTS t_p", "DROP TABLE IF EXISTS t_s",
+                "CREATE TEMP TABLE t_c (s TEXT, k TEXT, p INT, sp INT, up INT, b30 INT, a INT,"
+                " PRIMARY KEY (s, k)) WITHOUT ROWID",
+                "CREATE TEMP TABLE t_p (k TEXT PRIMARY KEY, meta TEXT) WITHOUT ROWID",
+                "CREATE TEMP TABLE t_s (k TEXT PRIMARY KEY, meta TEXT) WITHOUT ROWID"):
+        db.execute(sql)
+    cijene_put = os.path.join(mapa, "prices.ndjson.gz")
+    n = 0
+    meta = {}
+    redovi = []
+    with gzip.open(cijene_put, "rt", encoding="utf-8") as f:
+        for red in f:
+            r = json.loads(red)
+            s, k, p = r.get("store_code"), r.get("external_code"), centi(r.get("price"))
+            if not s or not k or p is None:
+                continue
+            redovi.append((s, k, p, centi(r.get("special_price")), centi(r.get("unit_price")),
+                           centi(r.get("best_price_30")), centi(r.get("anchor_price"))))
+            if k not in meta:
+                u = r.get("unit")
+                meta[k] = json.dumps([r.get("ean"), r.get("name"), r.get("brand"), r.get("net_quantity"),
+                                      u if u in JEDINICE else None, r.get("category_raw")], ensure_ascii=False)
+            if len(redovi) >= 50000:
+                db.executemany("INSERT OR REPLACE INTO t_c VALUES (?,?,?,?,?,?,?)", redovi)
+                n += len(redovi)
+                redovi = []
+    db.executemany("INSERT OR REPLACE INTO t_c VALUES (?,?,?,?,?,?,?)", redovi)
+    n += len(redovi)
+    db.executemany("INSERT INTO t_p VALUES (?,?)", meta.items())
+
+    poslovnice_put = os.path.join(mapa, "stores.ndjson.gz")
+    if os.path.exists(poslovnice_put):
+        with gzip.open(poslovnice_put, "rt", encoding="utf-8") as f:
+            for red in f:
+                r = json.loads(red)
+                s = r.get("store_code")
+                if not s:
+                    continue
+                lat, lng = r.get("lat"), r.get("lng")
+                if (lat is None or lng is None) and (lanac, s) in koord:
+                    lat, lng = koord[(lanac, s)]
+                if lat is None or lng is None:
+                    lat, lng = geokodiraj(db, r.get("address"), r.get("city"), r.get("zip_code"))
+                m = json.dumps([r.get("name"), r.get("address"), r.get("city"), r.get("zip_code"), lat, lng],
+                               ensure_ascii=False)
+                db.execute("INSERT OR REPLACE INTO t_s VALUES (?,?)", (s, m))
+    # Poslovnice koje imaju cijene, a nema ih u stores.ndjson — barem šifra.
+    db.execute("""INSERT OR IGNORE INTO t_s
+                  SELECT DISTINCT s, json_array(s, NULL, NULL, NULL, NULL, NULL) FROM t_c""")
+    return n
+
+
+SAZETAK_SQL = """
+WITH f AS (SELECT k, MIN(COALESCE(sp, p), p) AS e, a FROM cijene WHERE lanac = :l),
+agg AS (SELECT k, MIN(e) mn, MAX(e) mx, COUNT(*) bp FROM f GROUP BY k),
+mo AS (SELECT k, e, ROW_NUMBER() OVER (PARTITION BY k ORDER BY COUNT(*) DESC, e) rn FROM f GROUP BY k, e),
+sa AS (SELECT k, a, ROW_NUMBER() OVER (PARTITION BY k ORDER BY COUNT(*) DESC, a) rn FROM f WHERE a IS NOT NULL GROUP BY k, a)
+SELECT agg.k, agg.mn, mo.e, agg.mx, sa.a, agg.bp
+FROM agg JOIN mo ON mo.k = agg.k AND mo.rn = 1
+LEFT JOIN sa ON sa.k = agg.k AND sa.rn = 1
+"""
+
+
+def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi):
+    mapa = os.path.join(SIROVO, datum, lanac)
+    cijene_put = os.path.join(mapa, "prices.ndjson.gz")
+    if not os.path.exists(cijene_put):
+        srv.zahtjev("pad", {"lanac": lanac, "datum": datum, "poruka": poruka_pada(lanac, datum)})
+        ispis(f"{lanac:18} PAD (nema cjenika)")
+        return "pad"
+
+    poslano = db.execute("SELECT datum FROM lanci WHERE lanac = ?", (lanac,)).fetchone()
+    na_serveru = statusi.get(lanac, {})
+    if not puni and poslano and poslano[0] == datum and na_serveru.get("datum_cijena") == datum:
+        ispis(f"{lanac:18} već poslano za {datum}")
+        return "preskoceno"
+
+    t0 = time.time()
+    db.execute("BEGIN")
+    try:
+        n = ucitaj_dan(db, lanac, mapa, koord)
+        if n == 0:
+            db.execute("ROLLBACK")
+            srv.zahtjev("pad", {"lanac": lanac, "datum": datum, "poruka": "cjenik je prazan"})
+            ispis(f"{lanac:18} PAD (prazan cjenik)")
+            return "pad"
+
+        # Slaže li se server s lokalnom kopijom? Ako ne → puni uvoz.
+        lok = db.execute("SELECT COUNT(*) FROM cijene WHERE lanac = ?", (lanac,)).fetchone()[0]
+        if not puni and (lok == 0 or na_serveru.get("cijena") != lok):
+            if lok or na_serveru.get("cijena"):
+                ispis(f"{lanac:18} server ima {na_serveru.get('cijena')} cijena, lokalno {lok} → puni uvoz")
+            puni = True
+
+        ops = []
+        if puni:
+            db.execute("DELETE FROM cijene WHERE lanac = ?", (lanac,))
+            db.execute("DELETE FROM proizvodi WHERE lanac = ?", (lanac,))
+            db.execute("DELETE FROM poslovnice WHERE lanac = ?", (lanac,))
+
+        # Poslovnice: nove ili promijenjene
+        for k, m in db.execute("""SELECT t.k, t.meta FROM t_s t
+                                  LEFT JOIN poslovnice p ON p.lanac = ? AND p.k = t.k
+                                  WHERE p.meta IS NULL OR p.meta <> t.meta""", (lanac,)).fetchall():
+            n_, a, g, z, lat, lng = json.loads(m)
+            ops.append({"t": "s", "k": k, "n": n_, "a": a, "g": g, "z": z, "lat": lat, "lng": lng})
+            db.execute("INSERT OR REPLACE INTO poslovnice VALUES (?,?,?)", (lanac, k, m))
+
+        # Cijene: brisanja samo u poslovnicama koje danas imaju cjenik (ostale zadržavaju
+        # zadnje poznate cijene).
+        brisanja = db.execute("""SELECT c.s, c.k FROM cijene c
+                                 WHERE c.lanac = ? AND c.s IN (SELECT DISTINCT s FROM t_c)
+                                 AND NOT EXISTS (SELECT 1 FROM t_c t WHERE t.s = c.s AND t.k = c.k)""",
+                              (lanac,)).fetchall()
+        nove = db.execute("""SELECT t.s, t.k, t.p, t.sp, t.up, t.b30, t.a FROM t_c t
+                             LEFT JOIN cijene c ON c.lanac = ? AND c.s = t.s AND c.k = t.k
+                             WHERE c.p IS NULL OR c.p IS NOT t.p OR c.sp IS NOT t.sp OR c.up IS NOT t.up
+                                OR c.b30 IS NOT t.b30 OR c.a IS NOT t.a""", (lanac,)).fetchall()
+        db.executemany("DELETE FROM cijene WHERE lanac = ? AND s = ? AND k = ?", [(lanac, s, k) for s, k in brisanja])
+        db.executemany("INSERT OR REPLACE INTO cijene VALUES (?,?,?,?,?,?,?,?)", [(lanac,) + r for r in nove])
+
+        # Proizvodi: metapodaci + sažetak cijena izračunat iz novog stanja
+        meta = dict(db.execute("SELECT k, meta FROM t_p").fetchall())
+        stari = {k: (m, s, c) for k, m, s, c in
+                 db.execute("SELECT k, meta, sazetak, cijena FROM proizvodi WHERE lanac = ?", (lanac,))}
+        p_ops = []
+        imaju_cijenu = set()
+        for k, mn, uob, mx, sid, bp in db.execute(SAZETAK_SQL, {"l": lanac}).fetchall():
+            imaju_cijenu.add(k)
+            m = meta.get(k) or (stari.get(k) or (None,))[0]
+            if m is None:
+                continue
+            cij = json.dumps([mn, uob, mx])
+            saz = json.dumps([mn, uob, mx, sid, bp])
+            st = stari.get(k)
+            if st and st[0] == m and st[1] == saz:
+                continue
+            e, naz, b, q, u, c = json.loads(m)
+            o = {"t": "p", "k": k, "e": e, "n": naz, "b": b, "q": q, "u": u, "c": c,
+                 "min": mn, "uob": uob, "max": mx, "sid": sid, "bp": bp}
+            if not st or st[2] != cij:
+                o["h"] = 1
+            p_ops.append(o)
+            db.execute("INSERT OR REPLACE INTO proizvodi VALUES (?,?,?,?,?)", (lanac, k, m, saz, cij))
+        nestali = [k for k in stari if k not in imaju_cijenu]
+        db.executemany("DELETE FROM proizvodi WHERE lanac = ? AND k = ?", [(lanac, k) for k in nestali])
+
+        ops += p_ops
+        ops += [{"t": "c", "s": s, "k": k, "p": p, "sp": sp, "up": up, "b30": b30, "a": a}
+                for s, k, p, sp, up, b30, a in nove]
+        ops += [{"t": "x", "s": s, "k": k} for s, k in brisanja]
+        ops += [{"t": "xp", "k": k} for k in nestali]
+
+        # Slanje
+        uvoz = srv.zahtjev("pocni", {"lanac": lanac, "datum": datum, "nacin": "puni" if puni else "promjene"})["uvoz"]
+        gresaka = 0
+        for i in range(0, len(ops), OPERACIJA_PO_PAKETU):
+            dio = ops[i:i + OPERACIJA_PO_PAKETU]
+            tijelo = gzip.compress("\n".join(json.dumps(o, ensure_ascii=False, separators=(",", ":")) for o in dio)
+                                   .encode(), compresslevel=6)
+            r = srv.zahtjev("paket", gzip_tijelo=tijelo, upit={"uvoz": uvoz})
+            gresaka += r.get("gresaka", 0)
+        r = srv.zahtjev("zavrsi", {"uvoz": uvoz})
+        db.execute("INSERT OR REPLACE INTO lanci VALUES (?,?)", (lanac, datum))
+        db.execute("COMMIT")
+        ispis(f"{lanac:18} OK  {'PUNI ' if puni else ''}{len(ops):>8} promjena, "
+              f"{r.get('cijena')} cijena na serveru, {gresaka} grešaka, {time.time() - t0:.0f}s")
+        return "ok"
+    except Exception:
+        db.execute("ROLLBACK")
+        raise
+
+
+# ---------------------------------------------------------------------------
+# Povezivanje proizvoda sa sastojcima (port iz pomoćnice: packages/shared/src/normalizacija.ts
+# + MapiranjeServis.upariKatalogSaSastojcima). Bez modela, besplatno.
+# ---------------------------------------------------------------------------
+
+POUZDANOST_ALIASA = 0.95   # cijeli naziv == alias
+POUZDANOST_FRAZE = 0.9     # naziv sadrži alias kao frazu / sve riječi aliasa
+POUZDANOST_PREGLED = 0.7   # jednorječni alias usred naziva („TORTINA MLIJEKO") → admin pregled, ne koristi se
+
+# Riječi koje kažu ŠTO je proizvod. Kad stoje ispred pronađenog aliasa, a nisu dio njega,
+# alias je samo okus ili dodatak: „SOK JAGODA" nije jagoda, „VAFEL NARANČA" nije naranča.
+# Trgovci kratice režu („BOMB.", „ČOKOL", „PUDIN"), pa se dulje riječi prepoznaju po
+# POČETKU, a kratke (sok, čaj, gel…) samo cijele. (Pravilo PHP verzije; pomoćnica ga nema.)
+VRSTE_CIJELE = set("sok caj gel pas psi pse bar ice tea jog guma zele deo vino pivo".split())
+VRSTE_POCETCI = tuple("""
+nekta napit sirup cedevit limunad cider liker rakij gazir energ smooth milksh
+vafl vafel keks kolac torta kroas crois krafn muffin biskv strudl sendv pecivo peciv
+bomb lizal zvak karamel cokol plocic prali deser pudin rolad
+sladol krem namaz jogur kefir musli pahulj zitar kasic
+grick cips smoki kokic stapi kreke slanc
+dzem marmel pekme umak prelj arom ekstr pasta
+sampo sapun dezod losio balza regene omeks deter osvje svijec lucic mirisn parfe
+hrana posla macke macak ljubim zacin dodat
+""".split())
+
+
+def vrsta_rijeci(rijec):
+    if rijec in VRSTE_CIJELE:
+        return rijec
+    if len(rijec) >= 4:
+        for p in VRSTE_POCETCI:
+            if rijec.startswith(p):
+                return p
+    return None
+
+
+# Uz jednorječni alias ove riječi bilo gdje u nazivu znače kozmetiku ili okus → pregled.
+KOZMETIKA_OKUS = set("suncanje spf spray sprej body tijelo tijela lice kosu kose njegu sminku cok coko".split())
+_TEZINA = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:g|gr|kg)\b", re.ASCII)
+_TEKUCE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:ml|l|lit)\b|\b[.,]\d+\s*l\b", re.ASCII)
+
+
+# Proizvod „u prahu" nije svježi sastojak: „MLIJEKO U PRAHU" nije mlijeko, „ČOKOLADA PRAH" nije
+# čokolada, „ČEŠNJAK PRAH" nije češnjak. Dopušteno samo kad je i sastojak prah (alias to kaže)
+# ili je po naravi prah (kakao, kurkuma, cimet…).
+_PRAH = re.compile(r"\bpra(h|hu|ha)\b")
+PRAH_DOPUSTENO = tuple("prah mljeven granulir instant kakao kurkum cimet zelatin wasabi vanilin curry kari prasak papar sol".split())
+
+
+def prah_nije_sastojak(naziv_norm, rijeci_aliasa):
+    return bool(_PRAH.search(naziv_norm)) and not any(r.startswith(d) for r in rijeci_aliasa for d in PRAH_DOPUSTENO)
+
+
+def je_okus(naziv_norm, pocetak_aliasa, rijeci_aliasa):
+    """Stoji li ispred aliasa riječ vrste proizvoda koja nije dio aliasa?"""
+    vrste_aliasa = {vrsta_rijeci(r) for r in rijeci_aliasa} - {None}
+    for r in re.findall(r"[a-z]+", naziv_norm[:pocetak_aliasa]):
+        v = vrsta_rijeci(r)
+        if v is not None and v not in vrste_aliasa:
+            return True
+    return False
+
+
+def normaliziraj(tekst):
+    """normaliziraj(): bez dijakritika, đ→d, malim slovima, jedan razmak."""
+    if not tekst:
+        return ""
+    t = unicodedata.normalize("NFD", tekst)
+    t = "".join(c for c in t if not ("\u0300" <= c <= "\u036f"))
+    t = t.replace("đ", "d").replace("Đ", "D").lower()
+    return re.sub(r"\s+", " ", t).strip()
+
+
+_JED = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l|kom|kn|eur|€|%)\b", re.ASCII)
+_BROJ = re.compile(r"\b\d+(?:[.,]\d+)?\b", re.ASCII)
+_INTERP = re.compile(r"[.,;:!?()\[\]{}\"'`/\\|+*=<>~^&$#@%€]")
+
+
+def normaliziraj_za_uparivanje(tekst):
+    """normalizirajZaUparivanje(): još bez količina, brojeva i interpunkcije."""
+    t = _JED.sub(" ", normaliziraj(tekst))
+    t = _BROJ.sub(" ", t)
+    t = _INTERP.sub(" ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def upari(db, srv, lanci):
+    """Za proizvode koji još nisu poslani na uparivanje traži sastojak i šalje nova povezivanja."""
+    aliasi = srv.zahtjev("aliasi")["aliasi"]  # [[kod_sastojka, alias_norm, bazna_jedinica], ...]
+    po_normu = {}
+    jedinica = {}
+    for kod, norm, jed in aliasi:
+        po_normu.setdefault(norm, set()).add(kod)
+        jedinica[kod] = jed
+    tocni = {n: next(iter(k)) for n, k in po_normu.items() if len(k) == 1}
+    # Kandidati za frazu (kao u pomoćnici): ≥2 riječi, ili jedna riječ ≥6 znakova koja
+    # pripada točno jednom sastojku — inače „brašno" povuče sve brašnasto na jedan kod.
+    fraze = []
+    for norm, kod in tocni.items():
+        rijeci = norm.split(" ")
+        if len(norm) < 4 or (len(rijeci) == 1 and len(norm) < 6):
+            continue
+        fraze.append((norm, kod, rijeci))
+    fraze.sort(key=lambda f: (-len(f[0]), f[1]))  # najdulji (najspecifičniji) prvi
+    # Jednorječni aliasi → kod: „MLIJEKO FIT ČOKOLADA" sadrži i riječ drugog sastojka (okus).
+    jednorjecni = {n: k for n, k in tocni.items() if " " not in n and len(n) >= 4}
+
+    upit = "SELECT p.lanac, p.k, p.meta FROM proizvodi p LEFT JOIN mapirano m ON m.lanac = p.lanac AND m.k = p.k WHERE m.k IS NULL"
+    if lanci:
+        upit += " AND p.lanac IN (%s)" % ",".join("?" * len(lanci))
+    redovi = db.execute(upit, lanci or []).fetchall()
+    if not redovi:
+        ispis("uparivanje: nema novih proizvoda")
+        return
+    nazivi = []      # (lanac, k, norm, norm_upar)
+    indeks = {}      # riječ → skup indeksa u `nazivi`
+    for lanac, k, meta in redovi:
+        naziv = json.loads(meta)[1] or ""
+        n = normaliziraj(naziv)
+        nazivi.append((lanac, k, n, normaliziraj_za_uparivanje(naziv)))
+        for r in set(re.findall(r"[a-z0-9]+", n)):
+            indeks.setdefault(r, set()).add(len(nazivi) - 1)
+
+    pogodak = {}     # indeks → (kod, pouzdanost, izvor, razlog)
+    for i, (_, _, _, nu) in enumerate(nazivi):
+        if nu in tocni:
+            pogodak[i] = (tocni[nu], POUZDANOST_ALIASA, "alias", f"Naziv je alias „{nu}\".")
+    for norm, kod, rijeci in fraze:
+        kandidati = set.intersection(*[indeks.get(r, set()) for r in rijeci]) if rijeci else set()
+        if not kandidati:
+            continue
+        fraza = re.compile(r"(?<![a-z0-9])" + re.escape(norm) + r"(?![a-z0-9])")
+        sve_rijeci = 2 <= len(rijeci) <= 3 and all(len(r) >= 4 for r in rijeci)
+        skup_rijeci = set(rijeci)
+        cvrsto = jedinica.get(kod) in ("g", "kom")
+        for i in kandidati:
+            if i in pogodak:
+                continue
+            n = nazivi[i][2]
+            if cvrsto and _TEKUCE.search(n):
+                continue  # sastojak u g/kom, proizvod u litrama → piće s okusom
+            if prah_nije_sastojak(n, skup_rijeci):
+                continue  # bez pogotka — kraći alias („mlijeko u prahu") može ga još uhvatiti
+            m = fraza.search(n)
+            if m:
+                if not je_okus(n, m.start(), skup_rijeci):
+                    if len(rijeci) == 1:
+                        prva = re.search(r"[a-z]{3,}", n)
+                        tudi = [r for r in re.findall(r"[a-z]+", n[m.end():])
+                                if jednorjecni.get(r, kod) != kod or r in KOZMETIKA_OKUS]
+                        if tudi:
+                            pogodak[i] = (kod, POUZDANOST_PREGLED, "fraza",
+                                          f"Uz „{norm}\" stoji i „{tudi[0]}\" — možda je okus.")
+                            continue
+                        if jedinica.get(kod) == "ml" and _TEZINA.search(n):
+                            pogodak[i] = (kod, POUZDANOST_PREGLED, "fraza",
+                                          f"„{norm}\" se mjeri u ml, a proizvod u gramima — provjeri.")
+                            continue
+                        if prva is None or prva.start() != m.start():
+                            pogodak[i] = (kod, POUZDANOST_PREGLED, "fraza",
+                                          f"Riječ „{norm}\" nije na početku naziva — provjeri.")
+                            continue
+                    pogodak[i] = (kod, POUZDANOST_FRAZE, "fraza", f"Naziv sadrži frazu „{norm}\".")
+            elif sve_rijeci:
+                prva = min(n.find(r) for r in rijeci)
+                if not je_okus(n, prva, skup_rijeci):
+                    pogodak[i] = (kod, POUZDANOST_FRAZE, "rijeci", f"Naziv sadrži sve riječi „{norm}\".")
+
+    ops = [{"l": nazivi[i][0], "k": nazivi[i][1], "s": kod, "c": c, "i": izvor, "r": razlog}
+           for i, (kod, c, izvor, razlog) in pogodak.items()]
+    novih = 0
+    for i in range(0, len(ops), OPERACIJA_PO_PAKETU):
+        dio = ops[i:i + OPERACIJA_PO_PAKETU]
+        tijelo = gzip.compress("\n".join(json.dumps(o, ensure_ascii=False, separators=(",", ":")) for o in dio).encode())
+        novih += srv.zahtjev("mapiranja", gzip_tijelo=tijelo).get("novih", 0)
+    # Sve pregledane proizvode bilježimo — i one bez pogotka; novi alias iz admina
+    # ponovno otvara pregled (vidi --ponovi-uparivanje).
+    db.execute("BEGIN")
+    db.executemany("INSERT OR IGNORE INTO mapirano VALUES (?,?)", [(l, k) for l, k, _, _ in nazivi])
+    db.execute("COMMIT")
+    ispis(f"uparivanje: pregledano {len(nazivi)} proizvoda, pogodaka {len(ops)}, novih na serveru {novih}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--cilj", required=True, help="ključ iz ciljevi.json (lokalno / live)")
+    ap.add_argument("--datum", default=dt.date.today().isoformat())
+    ap.add_argument("--lanci", default="", help="zarezom odvojeni kodovi; prazno = svi")
+    ap.add_argument("--puni", action="store_true", help="puni uvoz umjesto samo promjena")
+    ap.add_argument("--samo-uparivanje", action="store_true", help="bez cjenika, samo povezivanje proizvoda sa sastojcima")
+    ap.add_argument("--ponovi-uparivanje", action="store_true", help="ponovno pregledaj sve proizvode (npr. nakon novih aliasa)")
+    a = ap.parse_args()
+
+    with open(os.path.join(OVDJE, "ciljevi.json"), encoding="utf-8") as f:
+        cilj = json.load(f)[a.cilj]
+    srv = Server(cilj["url"], cilj["kljuc"])
+    db = otvori_stanje(os.path.join(OVDJE, f"stanje-{a.cilj}.sqlite"))
+    koord = ucitaj_koordinate()
+    lanci = [l for l in a.lanci.split(",") if l] or LANCI
+
+    ispis(f"→ {a.cilj}: {cilj['url']}, datum {a.datum}, lanaca {len(lanci)}")
+    if a.ponovi_uparivanje:
+        db.execute("DELETE FROM mapirano")
+        ispis(f"poništeno automatskih povezivanja: {srv.zahtjev('ponisti_mapiranja', {})['obrisano']}")
+    if a.samo_uparivanje:
+        upari(db, srv, [l for l in a.lanci.split(",") if l])
+        return 0
+    statusi = srv.zahtjev("status")["lanci"]
+    ishodi = {}
+    for lanac in lanci:
+        try:
+            ishodi[lanac] = obradi_lanac(db, srv, lanac, a.datum, a.puni, koord, statusi)
+        except Exception as e:
+            ishodi[lanac] = "greska"
+            ispis(f"{lanac:18} GREŠKA: {e}")
+    try:
+        upari(db, srv, [])
+    except Exception as e:
+        ispis(f"uparivanje GREŠKA: {e}")
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    sazetak = {k: sum(1 for v in ishodi.values() if v == k) for k in ("ok", "preskoceno", "pad", "greska")}
+    ispis(f"← gotovo: {sazetak}")
+    return 1 if sazetak["greska"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

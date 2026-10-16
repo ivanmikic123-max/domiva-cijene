@@ -1,0 +1,101 @@
+# Kućna pomoćnica — dnevni cjenici: povuci cjenike svih lanaca i pošalji promjene na domiva.hr.
+# Zamjenjuje LaunchAgent na Macu (od 16.10.2026.). Isto ručno: Actions → Cijene → Run workflow.
+name: Cijene
+
+on:
+  schedule:
+    # GitHub cron je u UTC: 07:05 UTC = 09:05 ljeti (CEST), 08:05 UTC = 09:05 zimi (CET).
+    # Pokretanje prije 09:00 po zagrebačkom vremenu se preskače; drugo u danu šalje samo lance koji još fale.
+    - cron: '5 7 * * *'
+    - cron: '5 8 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: cijene
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  cijene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    env:
+      TZ: Europe/Zagreb
+      DOMIVA_PHOTON: https://photon.komoot.io/api
+    steps:
+      - name: Je li već 9 h u Zagrebu?
+        id: sat
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(date +%-H)" -lt 9 ]; then
+            echo "Prerano ($(date +%H:%M)) — preskačem."; echo "kreni=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "kreni=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.sat.outputs.kreni == '1'
+
+      # Stanje = lokalna kopija onoga što live već ima (~700 MB); bez njega bi se svaki dan slalo sve.
+      - name: Stanje iz cachea
+        id: stanje
+        if: steps.sat.outputs.kreni == '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: pomocnica/stanje-live.sqlite
+          key: stanje-live-${{ github.run_id }}
+          restore-keys: stanje-live-
+
+      - name: Početno stanje iz releasea (samo kad cachea nema)
+        if: steps.sat.outputs.kreni == '1' && steps.stanje.outputs.cache-matched-key == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download stanje-pocetno -p 'stanje-live.sqlite.gz' -D pomocnica; then
+            gunzip -f pomocnica/stanje-live.sqlite.gz
+          else
+            echo "Nema početnog stanja — lanci idu punim uvozom."
+          fi
+
+      - uses: astral-sh/setup-uv@v6
+        if: steps.sat.outputs.kreni == '1'
+
+      - name: Crawler (Python okruženje)
+        if: steps.sat.outputs.kreni == '1'
+        working-directory: crawler
+        run: uv sync --frozen
+
+      - name: Ključ za live
+        if: steps.sat.outputs.kreni == '1'
+        env:
+          URL: ${{ secrets.DOMIVA_LIVE_URL }}
+          KLJUC: ${{ secrets.DOMIVA_LIVE_KLJUC }}
+        run: |
+          python3 -c "import json,os; json.dump({'dnevno': ['live'], 'live': {'url': os.environ['URL'], 'kljuc': os.environ['KLJUC']}}, open('pomocnica/ciljevi.json', 'w'))"
+
+      - name: Povuci cjenike i pošalji promjene na domiva.hr
+        if: steps.sat.outputs.kreni == '1'
+        run: bash pomocnica/dnevno.sh
+
+      - name: Zatvori bazu stanja
+        if: steps.sat.outputs.kreni == '1' && !cancelled()
+        run: |
+          test -f pomocnica/stanje-live.sqlite && python3 -c "import sqlite3; c = sqlite3.connect('pomocnica/stanje-live.sqlite'); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.close()" || true
+
+      - name: Spremi stanje u cache
+        if: steps.sat.outputs.kreni == '1' && !cancelled()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: pomocnica/stanje-live.sqlite
+          key: stanje-live-${{ github.run_id }}
+
+      - name: Dnevnik crawlera
+        if: steps.sat.outputs.kreni == '1' && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cjenici-log-${{ github.run_id }}
+          path: cjenici/cjenici.log
+          retention-days: 7
+          if-no-files-found: ignore

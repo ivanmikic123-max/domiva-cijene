@@ -1,0 +1,23 @@
+domivakucnapomocnica
+====================
+
+This repository is a fork of cijene-api by Senko Rašić and contributors:
+
+    https://github.com/senko/cijene-api
+
+Licensed under the GNU Affero General Public License v3.0 (see LICENSE).
+
+Modifications in this fork:
+
+  * Removed the REST API service (`service/`) and its Docker/compose files.
+    Only the crawler is kept.
+  * Removed `enrichment/products.csv` (licensed CC BY-NC-SA 4.0, i.e.
+    non-commercial). `enrichment/stores.csv` and `enrichment/cities.csv`
+    (AGPL-3.0, same as this project) are kept.
+  * Added `domiva_export.py`: a wrapper that runs the crawler and writes its
+    output as NDJSON into an object store, in the format consumed by the
+    Domiva application. The two projects share no code — only this file
+    format and a database.
+
+The crawler fetches raw price lists that Croatian retailers publish under
+Odluka NN 75/2025; those price lists are public data.

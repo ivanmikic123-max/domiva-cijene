@@ -1,0 +1,13 @@
+# ~/domiva/alati — dnevni cjenici za Kućnu pomoćnicu (GitHub: ivanmikic123-max/domiva-cijene, privatno)
+# Tajne i podaci se NIKAD ne commitaju.
+arhiva/
+cjenici/
+photon/
+pomocnica/ciljevi.json
+pomocnica/stanje-*.sqlite*
+pomocnica/hr.domiva.crawler.plist
+**/__pycache__/
+*.py[oc]
+crawler/.venv/
+.DS_Store
+*.log
