@@ -25,7 +25,7 @@ except Exception: print(0)" "$OVDJE/stanje-live.sqlite" "$DATUM")
 if [ "${DANAS_POSLANO:-0}" -gt 0 ] && [ -z "${DOMIVA_CHAINS:-}" ]; then
   NEDOSTAJU=$(python3 -I - "$OVDJE/stanje-live.sqlite" "$DATUM" <<'PY'
 import sqlite3, sys
-svi = "boso branka bure djelo_vodice dukat eurospin gavranovic jadranka_trgovina kaufland konzum ktc lidl metro ntl plodine ribola roto spar stanic stridon studenac tommy trgocentar trgovina-krk vrutak zabac dm".split()
+svi = "boso branka dukat eurospin gavranovic jadranka_trgovina kaufland konzum ktc lidl metro ntl plodine ribola roto spar stanic stridon studenac tommy trgocentar trgovina-krk vrutak zabac dm".split()
 try:
     gotovi = {l for (l,) in sqlite3.connect(sys.argv[1]).execute("SELECT lanac FROM lanci WHERE datum = ?", (sys.argv[2],))}
 except Exception:
@@ -38,8 +38,8 @@ PY
   export DOMIVA_CHAINS="$NEDOSTAJU"
 fi
 
-# Lanci redom (bez Lorenca i Brodokomerca — Ivan 16.10.2026.); isti popis je LANCI u posalji_cijene.py.
-LANCI="boso,branka,bure,djelo_vodice,dukat,eurospin,gavranovic,jadranka_trgovina,kaufland,konzum,ktc,lidl,metro,ntl,plodine,ribola,roto,spar,stanic,stridon,studenac,tommy,trgocentar,trgovina-krk,vrutak,zabac,dm"
+# Lanci redom (bez Lorenca, Brodokomerca, Bure i Djelo Vodice — Ivan 16.10.2026.); isti popis je LANCI u posalji_cijene.py.
+LANCI="boso,branka,dukat,eurospin,gavranovic,jadranka_trgovina,kaufland,konzum,ktc,lidl,metro,ntl,plodine,ribola,roto,spar,stanic,stridon,studenac,tommy,trgocentar,trgovina-krk,vrutak,zabac,dm"
 [ -z "${DOMIVA_CHAINS:-}" ] && export DOMIVA_CHAINS="$LANCI"
 
 # --- 1) Crawler -----------------------------------------------------------

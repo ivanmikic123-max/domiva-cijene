@@ -40,9 +40,9 @@ SIROVO = os.path.join(ALATI, "cjenici", "raw")
 LOG_CRAWLERA = os.path.join(ALATI, "cjenici", "cjenici.log")
 KOORDINATE = os.path.join(CRAWLER, "enrichment", "stores.csv")
 
-# Lorenco i Brodokomerc namjerno izostavljeni (Ivan 16.10.2026.). dm je zadnji — cjenik objavi tek ~08:30–09:00.
+# Lorenco, Brodokomerc, Bure i Djelo Vodice namjerno izostavljeni (Ivan 16.10.2026.; Bure i Djelo Vodice blokiraju GitHub). dm je zadnji — cjenik objavi tek ~08:30–09:00.
 LANCI = [
-    "boso", "branka", "bure", "djelo_vodice", "dukat", "eurospin",
+    "boso", "branka", "dukat", "eurospin",
     "gavranovic", "jadranka_trgovina", "kaufland", "konzum", "ktc", "lidl", "metro",
     "ntl", "plodine", "ribola", "roto", "spar", "stanic", "stridon", "studenac", "tommy",
     "trgocentar", "trgovina-krk", "vrutak", "zabac", "dm",
