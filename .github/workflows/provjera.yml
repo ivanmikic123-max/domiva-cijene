@@ -1,0 +1,30 @@
+# Kućna pomoćnica — jesu li današnje cijene stigle na domiva.hr? (umjesto posla na cron-job.org)
+# Ako nisu, domiva.hr pošalje jedan mail na info@ (najviše jednom dnevno), a ovaj posao padne → GitHub javi Ivanu.
+name: Provjera cijena
+
+on:
+  schedule:
+    # 08:30 UTC = 10:30 ljeti (CEST), 09:30 UTC = 10:30 zimi (CET); pokreće se samo ono koje pada u 10 h po Zagrebu.
+    - cron: '30 8 * * *'
+    - cron: '30 9 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  provjera:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TZ: Europe/Zagreb
+    steps:
+      - name: Provjeri današnji uvoz cijena
+        env:
+          KLJUC: ${{ secrets.DOMIVA_CRON_KEY }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(date +%-H)" != "10" ]; then
+            echo "Nije 10 h po Zagrebu ($(date +%H:%M)) — preskačem."; exit 0
+          fi
+          ODG=$(curl -fsS -m 60 "https://domiva.hr/cron/pomocnica-provjera.php?key=$KLJUC")
+          echo "$ODG"
+          case "$ODG" in *svježe*) exit 0 ;; *) echo "::error::Cijene za danas nisu stigle na domiva.hr"; exit 1 ;; esac
