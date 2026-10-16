@@ -79,12 +79,23 @@ jobs:
         run: |
           python3 -c "import json,os; json.dump({'dnevno': ['live'], 'live': {'url': os.environ['URL'], 'kljuc': os.environ['KLJUC']}}, open('pomocnica/ciljevi.json', 'w'))"
 
+      # Plodine (6 M cijena) treba više memorije nego što besplatni runner ima (7 GB) — dodaje se swap.
+      - name: Više memorije (swap 16 GB)
+        if: steps.sat.outputs.kreni == '1'
+        run: |
+          sudo swapoff -a || true
+          sudo fallocate -l 16G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile >/dev/null && sudo swapon /mnt/swapfile
+          free -m
+
       - name: Povuci cjenike i pošalji promjene na domiva.hr
         if: steps.sat.outputs.kreni == '1'
         env:
           DOMIVA_CHAINS: ${{ inputs.lanci }}
         run: |
           [ -z "$DOMIVA_CHAINS" ] && unset DOMIVA_CHAINS
+          mkdir -p cjenici && touch cjenici/cjenici.log
+          tail -n 0 -F cjenici/cjenici.log | grep --line-buffered -E "domiva_export:(INFO|WARNING)|ERROR" &
+          ( while sleep 60; do free -m | awk 'NR==2{u=$3} NR==3{s=$3} END{print "[memorija] RAM " u " MB, swap " s " MB"}'; done ) &
           bash pomocnica/dnevno.sh
 
       - name: Zatvori bazu stanja
@@ -101,7 +112,7 @@ jobs:
           key: stanje-live-${{ github.run_id }}
 
       - name: Dnevnik crawlera
-        if: steps.sat.outputs.kreni == '1' && !cancelled()
+        if: always() && steps.sat.outputs.kreni == '1'
         uses: actions/upload-artifact@v4
         with:
           name: cjenici-log-${{ github.run_id }}
