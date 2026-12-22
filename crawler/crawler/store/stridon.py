@@ -18,6 +18,8 @@ class StridonCrawler(BaseCrawler):
     CHAIN = "stridon"
     BASE_URL = "https://stridon.hr/hr/supermarketi"
 
+    ANCHOR_PRICE_DATE = datetime.date(2025, 5, 2)
+
     PRICE_MAP = {
         "price": ("MALOPRODAJNA_CIJENA", False),
         "unit_price": ("CIJENA_ZA_JEDINICU_MJERE", False),
@@ -170,9 +172,15 @@ class StridonCrawler(BaseCrawler):
                     f"No content found at Stridon index URL: {self.BASE_URL}"
                 )
                 return []
-            urls = self.parse_index(content)
+            # The index lists each store's newest file; keep those of the date
+            target_suffix = f"_{date:%d%m%Y}.csv"
+            urls = [
+                url
+                for url in self.parse_index(content)
+                if unquote(url).endswith(target_suffix)
+            ]
             if not urls:
-                logger.warning("No Stridon CSV URLs found on index page")
+                logger.warning(f"No Stridon CSV URLs for {date} on the index page")
             return urls
 
         logger.info(f"Fetching historical Stridon CSV files for {date:%Y-%m-%d}")

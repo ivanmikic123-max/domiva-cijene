@@ -1,10 +1,10 @@
 import datetime
-import io
 import logging
 import re
 import zipfile
 from tempfile import TemporaryFile
 from typing import Generator, Optional, Tuple
+from zipfile import BadZipFile, ZipFile
 
 from lxml import etree  # type: ignore
 
@@ -44,7 +44,11 @@ class StudenacCrawler(BaseCrawler):
         "unit": ("JedinicaMjere", False),
         "barcode": ("Barkod", False),
         "category": ("KategorijeProizvoda", False),
+        "special_sale_type": ("NazivPosebnogOblikaProdaje", False),
     }
+
+    # <PosebniOblikProdaje> is a DA/NE flag and isn't mapped: rows on sale
+    # also fill <MaloprodajnaCijenaAkcija>.
 
     REQUIRED_COLUMNS = [
         "MaloprodajnaCijena",
@@ -57,12 +61,14 @@ class StudenacCrawler(BaseCrawler):
         "Barkod",
     ]
 
-    # Not required by NN 101/2026, so the chain may drop them when it switches.
+    # The first four aren't required by NN 101/2026, so the chain may drop
+    # them. The last one was added on 2026-11-17; older files don't have it.
     OPTIONAL_COLUMNS = [
         "NetoKolicina",
         "KategorijeProizvoda",
         "MaloprodajnaCijenaAkcija",
         "NajnizaCijena",
+        "NazivPosebnogOblikaProdaje",
     ]
 
     def parse_address(self, address: str) -> Tuple[str, str]:
@@ -80,7 +86,7 @@ class StudenacCrawler(BaseCrawler):
         try:
             # The regex matches the last set of uppercase words (city)
             # and everything before it (street address)
-            pattern = r"^(.*?) ([A-ZČĆĐŠŽ][A-ZČĆĐŠŽ\s]+)$"
+            pattern = r"^(.*?) ([A-ZČĆĐŠŽ][A-ZČĆĐŠŽ\s-]+)$"
             match = re.match(pattern, address)
 
             if match:
@@ -156,48 +162,90 @@ class StudenacCrawler(BaseCrawler):
             logger.error(f"Failed to parse XML: {e}", exc_info=True)
             return None
 
-    def get_all_products(self, date: datetime.date) -> list[Store]:
+    def iter_stores(self, date: datetime.date) -> Generator[Store, None, None]:
         """
-        Main method to fetch and parse all products from Studenac's price lists.
+        Fetch Studenac's price lists and yield the stores one at a time.
 
         Args:
             date: The date for which to fetch the price list
 
-        Returns:
-            Tuple with the date and the list of Store objects,
-            each containing its products.
+        Yields:
+            Store objects, each with its products.
 
         Raises:
-            ValueError: If the price list cannot be fetched or parsed
+            httpx.HTTPError: If the price list ZIP cannot be downloaded
         """
-        stores = []
         zip_url = f"{self.BASE_URL}/cjenici/PROIZVODI-{date:%Y-%m-%d}.zip"
 
         for filename, content in self.get_zip_contents(zip_url, ".xml"):
             logger.debug(f"Processing file: {filename}")
             store = self.parse_xml(content)
             if store:
-                stores.append(store)
-
-        return stores
+                yield store
 
     def get_zip_contents(
         self, url: str, suffix: str
     ) -> Generator[tuple[str, bytes], None, None]:
-        # Python's `zipfile` instead of shelling out to `unzip`: Studenac's
-        # archive carries entry names in a legacy DOS code page, and `unzip` on
-        # some hosts fails to create those files ("write error", "bad file
-        # descriptor") and leaves them truncated — which then blows up as a
-        # UTF-8 decode error deep in the XML parser. `zipfile.read()` hands back
-        # the bytes without ever touching the filesystem for the contents.
+        """
+        Download the daily ZIP and yield its files with the given suffix.
+
+        Until 2026-11-16 the ZIP held the store XMLs directly; since 2026-11-17
+        it holds a few inner ZIPs with the XMLs (about 1,400 stores, 3.4 GB
+        uncompressed). Python's `zipfile` reads everything one file at a time
+        (no `unzip`: Studenac's legacy DOS code page names made it fail on some
+        hosts and leave truncated files). Inner ZIPs are spooled to a temp file
+        so they never sit in memory as a whole.
+        """
         with TemporaryFile() as fp:
             self.fetch_binary(url, fp)
             fp.seek(0)
-            with zipfile.ZipFile(io.BytesIO(fp.read())) as zf:
-                for info in zf.infolist():
-                    if info.is_dir() or not info.filename.lower().endswith(suffix):
+            try:
+                zf = zipfile.ZipFile(fp)
+            except BadZipFile as e:
+                logger.error(f"Failed to open ZIP {url}: {e}")
+                return
+            with zf:
+                for info in sorted(zf.infolist(), key=lambda i: i.filename):
+                    if info.is_dir():
                         continue
-                    yield info.filename, zf.read(info)
+                    name = info.filename.lower()
+                    if name.endswith(".zip"):
+                        with TemporaryFile() as inner:
+                            with zf.open(info) as src:
+                                while chunk := src.read(1024 * 1024):
+                                    inner.write(chunk)
+                            inner.seek(0)
+                            yield from self.get_inner_zip_contents(
+                                inner, info.filename, suffix
+                            )
+                    elif name.endswith(suffix):
+                        yield info.filename, zf.read(info)
+
+    def get_inner_zip_contents(
+        self, fileobj, name: str, suffix: str
+    ) -> Generator[tuple[str, bytes], None, None]:
+        """Yield the files with the given suffix from a ZIP inside the daily ZIP."""
+        try:
+            zip_fp = ZipFile(fileobj)
+        except BadZipFile as e:
+            logger.error(f"Failed to open inner ZIP {name}: {e}")
+            return
+
+        with zip_fp:
+            for file_info in zip_fp.infolist():
+                if not file_info.filename.lower().endswith(suffix):
+                    continue
+
+                try:
+                    content = zip_fp.read(file_info)
+                except Exception as e:
+                    logger.error(
+                        f"Failed to read {file_info.filename} from {name}: {e}",
+                        exc_info=True,
+                    )
+                    continue
+
+                yield file_info.filename, content
 
 
 if __name__ == "__main__":

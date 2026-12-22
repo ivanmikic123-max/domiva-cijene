@@ -456,10 +456,97 @@ class TestKonzumIndex:
     @staticmethod
     def _page(n: int) -> str:
         links = "".join(
-            f"<a format='csv' href='/cjenici/download?title=S{n}-{i}'>x</a>"
+            f"<a href='https://files.example.test/20260925-S{n}-{i}.CSV'>x</a>"
             for i in range(2)
         )
         return f"<html>{links}</html>"
+
+    def test_parses_the_cloudfront_links(self):
+        """Since 2026-11-27 the index links straight to the files on CloudFront."""
+        url = (
+            "https://d2depcln7eup0h.cloudfront.net/20261127-SUPER,%C5%BDITNA%201A"
+            "%2010310%20IVANI%C4%86%20GRAD,0204,113814,27.11.2026,%2005-23.CSV"
+        )
+        page = (
+            f"<html><a href='/cjenici?date=2026-11-26'>26.11.2026.</a>"
+            f"<h5><a class='td-hover-underline' href='{url}'>SUPER,...</a></h5>"
+            f"<a class='btn' href='{url}'>Preuzmi</a></html>"
+        )
+        crawler = KonzumCrawler()
+
+        assert crawler.parse_index(page) == [url]
+
+        store = crawler.parse_store_info(url)
+        assert (store.store_type, store.store_id) == ("super", "0204")
+        assert (store.street_address, store.zipcode) == ("Žitna 1A", "10310")
+
+    @pytest.mark.parametrize(
+        ("title", "store_type", "store_id", "address", "city"),
+        [
+            (
+                "62226620908,HIPERMARKET,GRADA WIRGESA 2C 10430 SAMOBOR,SUPER-0202,"
+                "ROBA,120685,20261209_0522.CSV",
+                "super",
+                "0202",
+                "Grada Wirgesa 2C",
+                "Samobor",
+            ),
+            (
+                "62226620908,SUPERMARKET,PUŠKARIĆEVA 15,LUČKO 10250 ZAGREB,"
+                "MALI-1271,ROBA,120991,20261209_0526.CSV",
+                "mali",
+                "1271",
+                "Puškarićeva 15 Lučko",
+                "Zagreb",
+            ),
+            (
+                "62226620908,INTERNET,OSJEČKA 71 51000 RIJEKA,INTERNET-0429,"
+                "ROBA,120755,20261209_0523.CSV",
+                "webshop",
+                "0429",
+                "Osječka 71",
+                "Rijeka",
+            ),
+            (
+                "MALI,CARLOTTA GRISI 5, SVETI ANTON 52466 NOVIGRAD,3274,1332,"
+                "08.12.2026, 05-52.CSV",
+                "mali",
+                "3274",
+                "Carlotta Grisi 5 Sveti Anton",
+                "Novigrad",
+            ),
+        ],
+    )
+    def test_store_info(self, title, store_type, store_id, address, city):
+        """
+        Since 2026-12-09 the file names start with the OIB, and the type the
+        store rows in the database use is a prefix of the store code.
+        """
+        url = f"https://d2depcln7eup0h.cloudfront.net/20261209-{quote(title)}"
+
+        store = KonzumCrawler().parse_store_info(url)
+
+        assert (store.store_type, store.store_id) == (store_type, store_id)
+        assert (store.street_address, store.city) == (address, city)
+
+    @pytest.mark.parametrize(
+        "title",
+        [
+            # No type prefix in the store code
+            "62226620908,SUPERMARKET,ŽITNA 1A 10310 IVANIĆ GRAD,0204,ROBA,120687,"
+            "20261209_0522.CSV",
+            # Six parts are enough for the old format, not for the new one
+            "62226620908,SUPERMARKET,SUPER-0204,ROBA,120687,20261209_0522.CSV",
+            # A typed store code without the OIB is not the old format
+            "SUPERMARKET,ŽITNA 1A 10310 IVANIĆ GRAD,SUPER-0204,ROBA,120687,"
+            "20261209_0522.CSV",
+        ],
+    )
+    def test_store_info_invalid_title(self, title):
+        url = f"https://d2depcln7eup0h.cloudfront.net/20261209-{quote(title)}"
+
+        with pytest.raises(ValueError, match="Invalid CSV title format"):
+            KonzumCrawler().parse_store_info(url)
 
     def _crawler(self, pages: dict[int, list[httpx.Response]], attempts: int = 6):
         def handler(request: httpx.Request) -> httpx.Response:
@@ -491,9 +578,23 @@ class TestKonzumIndex:
         assert len(urls) == 4
         assert all("S2-" not in url for url in urls)
 
+    def test_reads_every_page_up_to_the_empty_one(self, sleeps):
+        """On 2026-11-17 the index had 12 pages; the crawler used to stop at 9."""
+        pages = {n: [httpx.Response(200, text=self._page(n))] for n in range(1, 13)}
+        pages[13] = [httpx.Response(200, text="<html></html>")]
+        crawler = self._crawler(pages)
+
+        urls = crawler.get_index(datetime.date(2026, 11, 17))
+
+        assert len(urls) == 24
+
     def test_raises_when_no_page_can_be_read(self, sleeps):
         crawler = self._crawler(
-            {page: [httpx.Response(500)] for page in range(1, 10)}, attempts=1
+            {
+                page: [httpx.Response(500)]
+                for page in range(1, KonzumCrawler.MAX_INDEX_PAGES + 1)
+            },
+            attempts=1,
         )
 
         with pytest.raises(ValueError, match="No index page could be read"):
@@ -527,8 +628,8 @@ class TestKonzumSweep:
         # parse_index dedupes through a set, so which of several stores is served
         # first is not fixed. Tests here must not depend on the order.
         links = "".join(
-            f"<a format='csv' href='/cjenici/download?title="
-            f"{self.STORE_TITLE.replace('0603', f'060{n}').replace(' ', '+').replace(',', '%2C')}"
+            f"<a href='https://files.example.test/20260925-"
+            f"{self.STORE_TITLE.replace('0603', f'060{n}').replace(' ', '%20')}"
             f"'>x</a>"
             for n in range(stores)
         )
@@ -564,6 +665,24 @@ class TestKonzumSweep:
         assert len(stores) == 1
         assert len(stores[0].items) == 1
         assert crawler.SWEEP_PAUSE in sleeps
+
+    def test_reads_a_semicolon_price_list(self, sleeps):
+        """Since 2026-12-09 the price lists use semicolons."""
+        csv = (
+            "NAZIV PROIZVODA;ŠIFRA PROIZVODA;MARKA PROIZVODA;NETO KOLIČINA;"
+            "JEDINICA MJERE;MALOPRODAJNA CIJENA;POSEBAN OBLIK PRODAJE;"
+            "NAZIV POSEBNOG OBLIKA PRODAJE;CIJENA ZA JEDINICU MJERE;BARKOD;"
+            "EAN BARKOD;BAZNA CIJENA\n"
+            "PECIVO HOT DOG 2/1 280g DON DON;04016315;DON DON;0.28 kg;ko;1.85;NE;;"
+            "6.61;3858885560303;3858885560303;1.65\n"
+        )
+        crawler = self._crawler([httpx.Response(200, text=csv)])
+
+        stores = crawler.get_all_products(datetime.date(2026, 12, 9))
+
+        [product] = stores[0].items
+        assert (product.product_id, product.barcode) == ("04016315", "3858885560303")
+        assert (str(product.price), str(product.anchor_price)) == ("1.85", "1.65")
 
     def test_stops_after_the_last_sweep(self, sleeps):
         crawler = self._crawler(

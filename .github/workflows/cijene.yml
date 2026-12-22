@@ -8,6 +8,8 @@ on:
     # Pokretanje prije 09:00 po zagrebačkom vremenu se preskače; drugo u danu šalje samo lance koji još fale.
     - cron: '5 7 * * *'
     - cron: '5 8 * * *'
+    # Treće pokretanje (12:17 ljeti / 13:17 zimi): pokupi lance koji kasne (Stanić, Gavranović…) prije alarma.
+    - cron: '17 10 * * *'
   workflow_dispatch:
     inputs:
       lanci:
@@ -106,6 +108,41 @@ jobs:
           tail -n 0 -F cjenici/cjenici.log | grep --line-buffered -E "domiva_export:(INFO|WARNING)|ERROR" &
           ( while sleep 60; do free -m | awk 'NR==2{u=$3} NR==3{s=$3} END{print "[memorija] RAM " u " MB, swap " s " MB"}'; done ) &
           bash pomocnica/dnevno.sh
+
+      # Alarm (od 22.12.2026.): posao PADNE (GitHub pošalje mail Ivanu) ako i jedan lanac danas nije stigao na
+      # domiva.hr. Prije je padao samo na grešku slanja, pa su lanci tiho otpadali od 13.11. (novi format
+      # cjenika NN 132/2026) i nitko nije primijetio. Iznimka: dm subotom i nedjeljom (vikend cjenik objavi u ponedjeljak).
+      # Ranije jutarnje pokretanje ne pada (lanci smiju kasniti) — osim ako ne fali više od 3.
+      - name: Jesu li stigli svi lanci?
+        if: steps.sat.outputs.kreni == '1' && !cancelled()
+        run: |
+          python3 -I - pomocnica/stanje-live.sqlite <<'PY'
+          import datetime as dt, os, sqlite3, sys
+          sys.path.insert(0, "pomocnica")
+          danas = dt.date.today()
+          svi = __import__("posalji_cijene").LANCI
+          trazeni = [l for l in os.environ.get("DOMIVA_CHAINS_RUCNO", "").split(",") if l] or svi
+          if danas.weekday() >= 5:
+              trazeni = [l for l in trazeni if l != "dm"]
+          try:
+              gotovi = {l for (l,) in sqlite3.connect(sys.argv[1]).execute("SELECT lanac FROM lanci WHERE datum = ?", (danas.isoformat(),))}
+          except Exception:
+              gotovi = set()
+          fale = [l for l in trazeni if l not in gotovi]
+          sat = dt.datetime.now().hour
+          print(f"Stiglo danas: {len(trazeni) - len(fale)}/{len(trazeni)} lanaca")
+          if not fale:
+              sys.exit(0)
+          print("Fale: " + ", ".join(fale))
+          konacno = sat >= 12 or os.environ.get("DOGADAJ") != "schedule"
+          if konacno or len(fale) > 3:
+              print(f"::error::Cijene nisu stigle za {len(fale)} lanaca: {', '.join(fale)}. Pogledaj dnevnik crawlera (Artifacts) — trgovac je vjerojatno promijenio format.")
+              sys.exit(1)
+          print("Jutarnje pokretanje — kasniji pokušaj ih pokuplja; alarm tek ako i tada fale.")
+          PY
+        env:
+          DOGADAJ: ${{ github.event_name }}
+          DOMIVA_CHAINS_RUCNO: ${{ inputs.lanci }}
 
       - name: Zatvori bazu stanja
         if: steps.sat.outputs.kreni == '1' && !cancelled()

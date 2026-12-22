@@ -6,16 +6,21 @@ from pathlib import Path
 from time import time
 from typing import List
 
+from crawler.store.bakmaz import BakmazCrawler
 from crawler.store.base import CrawlerBlocked
+from crawler.store.bipa import BipaCrawler
+from crawler.store.boskovic import BoskovicCrawler
 from crawler.store.boso import BosoCrawler
 from crawler.store.branka import BrankaCrawler
 from crawler.store.brodokomerc import BrodokomercCrawler
 from crawler.store.bure import BureCrawler
+from crawler.store.djelo import DjeloCrawler
 from crawler.store.djelo_vodice import DjeloVodiceCrawler
 from crawler.store.dm import DmCrawler
 from crawler.store.dukat import DukatCrawler
 from crawler.store.eurospin import EurospinCrawler
 from crawler.store.gavranovic import GavranovicCrawler
+from crawler.store.inovine import INovineCrawler
 from crawler.store.jadranka_trgovina import JadrankaTrgovinaCrawler
 from crawler.store.kaufland import KauflandCrawler
 from crawler.store.konzum import KonzumCrawler
@@ -23,19 +28,29 @@ from crawler.store.ktc import KtcCrawler
 from crawler.store.lidl import LidlCrawler
 from crawler.store.lorenco import LorencoCrawler
 from crawler.store.metro import MetroCrawler
+from crawler.store.mueller import MuellerCrawler
 from crawler.store.ntl import NtlCrawler
-from crawler.store.output import copy_archive_info, create_archive, save_chain, save_chain_iter
+from crawler.store.output import ChainWriter, copy_archive_info, create_archive
+from crawler.store.petcentar import PetCentarCrawler
+from crawler.store.pivac import PivacCrawler
 from crawler.store.plodine import PlodineCrawler
 from crawler.store.ribola import RibolaCrawler
+from crawler.store.robin import RobinCrawler
 from crawler.store.roto import RotoCrawler
+from crawler.store.shell import ShellCrawler
 from crawler.store.spar import SparCrawler
 from crawler.store.stanic import StanicCrawler
 from crawler.store.stridon import StridonCrawler
 from crawler.store.studenac import StudenacCrawler
+from crawler.store.tifon import TifonCrawler
+from crawler.store.tisak import TisakCrawler
+from crawler.store.ina import InaCrawler
+from crawler.store.petrol import PetrolCrawler
 from crawler.store.tommy import TommyCrawler
 from crawler.store.trgocentar import TrgocentarCrawler
 from crawler.store.trgovina_krk import TrgovinaKrkCrawler
 from crawler.store.vrutak import VrutakCrawler
+from crawler.store.zoocity import ZooCityCrawler
 from crawler.store.zabac import ZabacCrawler
 
 logger = logging.getLogger(__name__)
@@ -70,6 +85,21 @@ CRAWLERS = {
     DukatCrawler.CHAIN: DukatCrawler,
     StanicCrawler.CHAIN: StanicCrawler,
     StridonCrawler.CHAIN: StridonCrawler,
+    PivacCrawler.CHAIN: PivacCrawler,
+    BipaCrawler.CHAIN: BipaCrawler,
+    ZooCityCrawler.CHAIN: ZooCityCrawler,
+    PetCentarCrawler.CHAIN: PetCentarCrawler,
+    INovineCrawler.CHAIN: INovineCrawler,
+    TisakCrawler.CHAIN: TisakCrawler,
+    InaCrawler.CHAIN: InaCrawler,
+    PetrolCrawler.CHAIN: PetrolCrawler,
+    MuellerCrawler.CHAIN: MuellerCrawler,
+    TifonCrawler.CHAIN: TifonCrawler,
+    ShellCrawler.CHAIN: ShellCrawler,
+    BoskovicCrawler.CHAIN: BoskovicCrawler,
+    RobinCrawler.CHAIN: RobinCrawler,
+    BakmazCrawler.CHAIN: BakmazCrawler,
+    DjeloCrawler.CHAIN: DjeloCrawler,
 }
 
 
@@ -106,72 +136,51 @@ def crawl_chain(chain: str, date: datetime.date, path: Path) -> CrawlResult:
         raise ValueError(f"Unknown retail chain: {chain}")
 
     crawler = crawler_class()
+    writer = ChainWriter(path)
     t0 = time()
 
-    # Domiva: lanci s iter_stores (Plodine) zapisuju se poslovnicu po poslovnicu, bez
-    # držanja cijelog lanca u memoriji. Izlaz je isti kao iz save_chain.
-    if hasattr(crawler, "iter_stores"):
-        try:
-            n_stores, n_products, n_prices = save_chain_iter(path, crawler.iter_stores(date))
-        except CrawlerBlocked as err:
-            logger.error(
-                f"Blocked while crawling {chain} for {date:%Y-%m-%d}, "
-                f"discarding the run: {err}"
-            )
-            return CrawlResult()
-        except Exception as err:
-            logger.error(
-                f"Error crawling {chain} for {date:%Y-%m-%d}: {err}", exc_info=True
-            )
-            return CrawlResult()
-        if not n_stores:
-            logger.error(f"No stores imported for {chain} on {date}")
-            return CrawlResult()
-        return CrawlResult(
-            elapsed_time=time() - t0,
-            n_stores=n_stores,
-            n_products=n_products,
-            n_prices=n_prices,
-        )
-
+    stores = crawler.iter_stores(date)
     try:
-        stores = crawler.get_all_products(date)
-    except CrawlerBlocked as err:
-        logger.error(
-            f"Blocked while crawling {chain} for {date:%Y-%m-%d}, "
-            f"discarding the run: {err}"
-        )
-        return CrawlResult()
-    except Exception as err:
-        logger.error(
-            f"Error crawling {chain} for {date:%Y-%m-%d}: {err}", exc_info=True
-        )
-        return CrawlResult()
+        while True:
+            try:
+                store = next(stores)
+            except StopIteration:
+                break
+            except Exception as err:
+                logger.error(
+                    f"Error crawling {chain} for {date:%Y-%m-%d}, keeping the "
+                    f"{writer.n_stores} store(s) before it: {err}",
+                    exc_info=not isinstance(err, CrawlerBlocked),
+                )
+                break
+            writer.add(store)
+    except BaseException:
+        # A writer error (or an interrupt) fails the chain and writes nothing
+        writer.abort()
+        raise
+    finally:
+        # Ends the crawler early if the loop stopped, removing its temp files
+        stores.close()
 
     if crawler.blocked:
         logger.error(
             f"{chain} was blocked part-way through {date:%Y-%m-%d}: "
-            f"keeping the {len(stores)} store(s) collected before the block, "
+            f"keeping the {writer.n_stores} store(s) collected before the block, "
             f"this chain is incomplete"
         )
 
-    if not stores:
+    if not writer.n_stores:
         logger.error(f"No stores imported for {chain} on {date}")
         return CrawlResult()
 
-    save_chain(path, stores)
+    writer.finish()
     t1 = time()
-
-    all_products = set()
-    for store in stores:
-        for product in store.items:
-            all_products.add(product.product_id)
 
     return CrawlResult(
         elapsed_time=t1 - t0,
-        n_stores=len(stores),
-        n_products=len(all_products),
-        n_prices=sum(len(store.items) for store in stores),
+        n_stores=writer.n_stores,
+        n_products=writer.n_products,
+        n_prices=writer.n_prices,
     )
 
 

@@ -55,19 +55,24 @@ class KauflandCrawler(BaseCrawler):
         "barkod",
     ]
 
-    # Availability was added on 2026-09-24 for NN 101/2026. The chain's promo
-    # marker stays the pre-existing "akc.cijena, A=akcija" flag, which carries
-    # no name for the form of sale, so special_sale_type is left unmapped.
+    # The chain's promo marker stays the pre-existing "akc.cijena, A=akcija"
+    # flag, which carries no name for the form of sale, so special_sale_type is
+    # left unmapped.
+    #
+    # "Dostupan/Nedostupan" (availability, added 2026-09-24 for NN 101/2026) is
+    # not listed: it is absent from every store file since at least 2026-11-09,
+    # and one warning per file (53 per run) hides real format changes. BOOL_MAP
+    # still reads it if it comes back.
     OPTIONAL_COLUMNS = [
         "neto količina(KG)",
         "kategorija proizvoda",
         "MPC poseb.oblik prod",
         "Najniža MPC u 30dana",
-        "Dostupan/Nedostupan",
     ]
 
     CITIES = [
         "Zagreb Blato",
+        "Zagreb Sesvete",
         "Zagreb",
         "Karlovac",
         "Velika Gorica",
@@ -105,11 +110,18 @@ class KauflandCrawler(BaseCrawler):
         "Vodice",
         "Varazdin",
         "Samobor",
+        "Krk",
+        "Lucko",
     ]
 
     # Pattern to parse store information from filename
     # Format: Supermarket_Put_Gaceleza_1D_Vodice_6730_15_05_2025_7_30.csv
     ADDRESS_PATTERN = re.compile(r"(Supermarket|Hipermarket)_(.+?)_(\d{4})_")
+
+    # Anchor price with a space instead of "=" before the price,
+    # e.g. "MPC 10.9.2026 24,99€" or "MPC 03.12.2026. 2,49". The price must
+    # have cents, so that a date with a space ("MPC 2.5. 2025") is not a price.
+    ANCHOR_WITHOUT_EQUALS = re.compile(r"(MPC\s*[\d.]+)\s+(\d+[,.]\d{2}\s*€?)")
 
     def get_index(self, date: datetime.date) -> dict[str, str]:
         """
@@ -151,15 +163,24 @@ class KauflandCrawler(BaseCrawler):
         # 4. Parse the JSON data to extract CSV URLs
         json_data = loads(json_content)
 
+        # Until 2026-11-19 the file names had the date as "_DD_MM_YYYY_" or
+        # "_DDMMYYYY_", e.g. "Hipermarket_114__Brigade_6_Split_1630_19112026_7-30.csv".
+        # Since then they have the chain's OIB in front and the date as
+        # "_YYYYMMDD_", e.g. "47432874968_Hipermarket_114__Brigade_6_Split_1630_
+        # cjenik robe_1_20261120_0730.csv".
+        date_strs = (
+            date.strftime("_%d_%m_%Y_"),
+            date.strftime("_%d%m%Y_"),
+            date.strftime("_%Y%m%d_"),
+        )
+
         urls = {}
-        date_str = date.strftime("_%d_%m_%Y_")
-        date_str2 = date.strftime("_%d%m%Y_")
         for item in json_data:
             label = item.get("label")
             url = item.get("path")
             if not label or not url:
                 continue
-            if date_str not in label and date_str2 not in label:
+            if not any(date_str in label for date_str in date_strs):
                 continue
             urls[label] = f"{self.BASE_URL}{url}"
 
@@ -175,7 +196,9 @@ class KauflandCrawler(BaseCrawler):
         Returns:
             Store object with parsed information
         """
-        # Format example: Supermarket_Put_Gaceleza_1D_Vodice_6730_15_05_2025_7_30.csv
+        # Format examples:
+        #   Supermarket_Put_Gaceleza_1D_Vodice_6730_15_05_2025_7_30.csv
+        #   47432874968_Hipermarket_114__Brigade_6_Split_1630_cjenik robe_1_20261120_0730.csv
         match = self.ADDRESS_PATTERN.search(title)
         if not match:
             raise ValueError(f"Could not parse store info from filename: {title}")
@@ -242,6 +265,12 @@ class KauflandCrawler(BaseCrawler):
         return super().parse_csv(content, delimiter)
 
     def parse_csv_row(self, row: dict) -> Product:
+        # The 30-day lowest price field overflows from 100 EUR up and keeps
+        # only the last digits after a "*", e.g. "*9,00" on a 289,00 EUR item
+        # and "*4,00" on a 104,00 EUR one. The real value can't be recovered.
+        if (row.get("Najniža MPC u 30dana") or "").strip().startswith("*"):
+            row["Najniža MPC u 30dana"] = ""
+
         # "Sidrena cijena" (anchor price) contains an encoded date + price.
         # Variants seen in the wild:
         #   "MPC 2.5.2025=7,99€"      — standard format
@@ -251,49 +280,36 @@ class KauflandCrawler(BaseCrawler):
         #   "MPC18.10..2025=5,59€"     — double dot in date
         #   "MPC 05082025=40,21€"      — no dots in date (ddmmYYYY)
         #   "MPC 26.09.205=3,39€"      — truncated year (unparseable, price still captured)
+        #   "MPC22.10.2026=209.-€"     — whole euros written as ".-"
+        #   "MPC 10.9.2026 24,99€"     — space instead of "=" (rewritten with "=")
         #   "500 g", "Miss Dream"       — garbage from shifted columns (discarded)
         anchor_price = row.get("Sidrena cijena", "").strip()
         anchor_date = ""
+
+        if match := self.ANCHOR_WITHOUT_EQUALS.fullmatch(anchor_price):
+            anchor_price = "=".join(match.groups())
 
         if anchor_price and anchor_price.startswith("MPC") and "=" in anchor_price:
             # Split into date part and price part on "="
             date_part, price_str = anchor_price.split("=", 1)
             date_part = date_part[3:].strip()  # Remove "MPC" prefix
-            price_str = price_str.strip().rstrip("€").strip()
+            price_str = price_str.strip().rstrip("€").strip().rstrip("-")
 
             # Always use the price if we got one
             row["Sidrena cijena"] = price_str
 
             # Try to parse the date (best-effort)
-            anchor_date = self._parse_anchor_date(date_part)
+            anchor_date = self.parse_anchor_date(date_part)
         elif anchor_price and not anchor_price.startswith("MPC"):
             # Garbage value (shifted column data) — discard
             row["Sidrena cijena"] = ""
 
         product = super().parse_csv_row(row)
 
-        if anchor_date:
+        if anchor_date and product.anchor_price is not None:
             product.anchor_price_date = anchor_date
 
         return product
-
-    def _parse_anchor_date(self, date_part: str) -> str:
-        """Try to parse a date from the anchor price date string. Returns ISO date or ''."""
-        # Clean up common noise: trailing dots, double dots
-        date_part = date_part.rstrip(".")
-        date_part = date_part.replace("..", ".")
-
-        for fmt in ("%d.%m.%Y", "%d.%m.%y", "%d%m%Y"):
-            try:
-                return (
-                    datetime.datetime.strptime(date_part, fmt)
-                    .date()
-                    .strftime("%Y-%m-%d")
-                )
-            except ValueError:
-                continue
-
-        return ""
 
     def get_all_products(self, date: datetime.date) -> list[Store]:
         """
@@ -307,10 +323,15 @@ class KauflandCrawler(BaseCrawler):
         """
         csv_links = self.get_index(date)
         stores = []
+        store_ids = set()
 
         for title, url in csv_links.items():
             try:
                 store = self.parse_store_info(title)
+                # On 2026-11-19 most stores have a file in both name formats.
+                if store.store_id in store_ids:
+                    logger.info(f"Skipping second price list for store: {title}")
+                    continue
                 products = self.get_store_prices(url)
             except Exception as e:
                 logger.error(f"Error processing store from {url}: {e}", exc_info=True)
@@ -322,6 +343,7 @@ class KauflandCrawler(BaseCrawler):
 
             store.items = products
             stores.append(store)
+            store_ids.add(store.store_id)
 
         return stores
 

@@ -27,13 +27,24 @@ CASES = [
     ("Sv.Kriz Zacretje", "Sveti Križ Začretje"),
     ("Grubisno", "Grubišno Polje"),
     ("Kostajnica", "Hrvatska Kostajnica"),
+    ("Hrv.kostajnica", "Hrvatska Kostajnica"),
+    ("Sv.Ivan Zabno", "Sveti Ivan Žabno"),
+    ("Zl. Bistrica", "Zlatar Bistrica"),
+    ("G. Lomnica", "Gornja Lomnica"),
+    ("Durmanec", "Đurmanec"),
+    ("V.gorica", "Velika Gorica"),
+    ("Sesvete - Kraljevec", "Sesvetski Kraljevec"),  # post office name
+    ("Draganici", "Draganić"),
+    ("Laslovo (szentlaszlo)", "Laslovo"),
     # Istrian towns: Croatian-only short form (official register is bilingual)
     ("Pula", "Pula"),
     ("Vodnjan", "Vodnjan"),
     ("Fazana", "Fažana"),
     ("Novigrad(Cittanova)", "Novigrad"),
+    ("Kastelir (Castelliere)", "Kaštelir"),
     # Zagreb districts collapse to Zagreb, except Sesvete kept separate
     ("Zagreb Prečko", "Zagreb"),
+    ("Zagreb-Dubrava", "Zagreb"),
     ("Zagreb - Sesvete", "Sesvete"),
 ]
 

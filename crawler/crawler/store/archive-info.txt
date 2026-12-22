@@ -18,7 +18,10 @@ Objašnjenje:
 * `prices.csv` - popis cijena proizvoda po poslovnici (referencira ID proizvoda i poslovnice)
 
 Arhiva sadrži podatke za sljedeće trgovačke lance: Konzum, Spar, Studenac, Plodine, Lidl, Tommy,
-Kaufland, Eurospin, dm, KTC, Metro, Trgocentar, Žabac, Vrutak, Ribola, NTL, Roto.
+Kaufland, Eurospin, dm, KTC, Metro, Trgocentar, Žabac, Vrutak, Ribola, NTL, Roto, Boso,
+Brodokomerc, Lorenco, Trgovina Krk, Jadranka Trgovina, Gavranović, Branka, Djelo Vodice, Bure,
+Dukat, Diskont Stanić, Stridon, Pivac, Bipa, ZooCity, Pet Centar, iNovine, Tisak, INA, Petrol,
+Mueller, Tifon, Shell, Slavonija Bošković, Robin, Bakmaz, Djelo.
 
 ## Formati CSV datoteka
 
@@ -60,13 +63,34 @@ Stupci:
 * price - cijena proizvoda
 * unit_price - cijena po jedinici mjere (ako je dostupno, inače prazno)
 * best_price_30 - najbolja cijena u zadnjih 30 dana (ako je dostupno, inače prazno)
-* anchor_price - cijena na 2.5.2025. (ako je dostupn, inače prazno)
+* anchor_price - sidrena cijena, od 17.11.2026. bazna cijena (ako je dostupno, inače prazno)
 * special_price - cijena s popustom (ako je dostupno, inače prazno)
+* available - dostupnost proizvoda u poslovnici: 1 (dostupan), 0 (nedostupan), ili prazno
+  ako trgovački lanac ne objavljuje taj podatak
+* special_sale_type - naziv posebnog oblika prodaje (npr. akcija, rasprodaja) kako ga
+  objavljuje trgovački lanac, ili prazno ako proizvod nije na posebnoj prodaji ili lanac
+  ne objavljuje taj podatak
+* anchor_price_date - datum na koji se odnosi sidrena cijena, u obliku GGGG-MM-DD, ili
+  prazno ako nema sidrene cijene ili datum nije poznat
+
+Napomena: retci s `available` = 0 su proizvodi koji su na cjeniku, ali nisu dostupni u
+poslovnici.
+
+Napomena: sidrena cijena od 17.11.2026. naziva se bazna cijena. Dan na koji se odnosi
+propisan je u NN 132/2026: za hranu, piće, kozmetiku, sredstva za čišćenje, toaletne
+potrepštine i proizvode za kućanstvo to je 2.5.2025., a za ostalu robu i usluge
+10.9.2026. Za proizvode stavljene u ponudu nakon tog dana to je dan kad su stavljeni u
+ponudu. Stupac `anchor_price_date` sadrži datum za pojedini proizvod ako ga trgovački
+lanac objavljuje, inače datum iz naziva stupca u cjeniku, ili je prazan ako datum nije
+poznat.
+
+Napomena: stupci `available`, `special_sale_type` i `anchor_price_date` dodani su
+naknadno, pa ih starije arhive nemaju.
 
 ## Izvor i obrada podataka
 
 Podaci su prikupljeni putem web scrapinga s web stranica trgovačkih lanaca,
-temeljem Odluke o objavi cjenika i isticanju dodatne cijene kao mjeri izravne
-kontrole cijena u trgovini na malo, NN 75/2025 od 2.5.2025.
+temeljem propisa o objavi cjenika proizvoda i isticanju bazne cijene
+(NN 132/2026), odnosno za podatke do 16.11.2026. temeljem NN 75/2025.
 
 Obrada podataka: https://cijene.dev

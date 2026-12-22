@@ -1,5 +1,7 @@
 import datetime
+import re
 import unicodedata
+from contextlib import contextmanager
 from csv import DictReader
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
@@ -16,10 +18,16 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .models import Product, Store
+from .utils import load_store_map
 
 logger = getLogger(__name__)
 
 T = TypeVar("T")
+
+# A barcode that a spreadsheet has turned into scientific notation, such as
+# "3,85889E+12". Only the first six digits are left, so it identifies no
+# product, and different products can end up with the same value.
+SCIENTIFIC_BARCODE = re.compile(r"^\d+(?:[.,]\d+)?E[+-]?\d+$", re.IGNORECASE)
 
 
 class CrawlerBlocked(Exception):
@@ -30,9 +38,10 @@ class CrawlerBlocked(Exception):
     RETRY_AFTER_MAX. Neither is retried: further requests would only extend the
     block.
 
-    A crawler should end the chain on this rather than swallow it per store, and
-    return whatever it had already collected. `blocked` then tells crawl_chain
-    the chain is incomplete.
+    A crawler should end the chain on this rather than swallow it per store:
+    either let it out, or stop and return (or stop yielding) the stores it has.
+    crawl_chain keeps the stores delivered before the block either way, and
+    `blocked` tells it the chain is incomplete.
     """
 
 
@@ -117,8 +126,9 @@ class BaseCrawler:
     Columns the source file must contain. A missing one is a breaking format
     change: the file is abandoned and an error is logged.
 
-    Every crawler declares this, like PRICE_MAP and FIELD_MAP above. The two
-    crawlers that parse by column position rather than by name declare it empty.
+    Every crawler declares this, like PRICE_MAP and FIELD_MAP above. Crawlers
+    that parse files with their own code instead of the maps (dm, Djelo)
+    call `check_columns` themselves.
 
     This deliberately repeats column names from the maps above, because it
     answers a different question than the `is_required` flag there. That flag
@@ -132,6 +142,15 @@ class BaseCrawler:
     """
     Columns we expect but can process without, such as the ones dropped by
     NN 101/2026. A missing one is logged as a warning and parsing continues.
+    """
+
+    ANCHOR_PRICE_DATE: datetime.date | None = None
+    """
+    Reference date of the anchor price, as stated in the anchor price column
+    header the chain publishes (e.g. "Sidrena cijena na 2.5.2025"). Set per
+    crawler from that header, not detected at runtime. None when the header
+    doesn't state a date: the date is then left empty rather than guessed.
+    A date the chain publishes per product takes precedence.
     """
 
     TRUE_VALUES = frozenset({"dostupno", "dostupan", "da", "d", "1", "true", "yes"})
@@ -164,6 +183,9 @@ class BaseCrawler:
         # unknown token can't produce one log line per row.
         self._unknown_bool_values: set[str] = set()
 
+        # Logged once per run for the same reason
+        self._scientific_barcode_logged = False
+
         self._last_request: dict[str, float] = {}
         self._cooldown: dict[str, float] = {}
 
@@ -186,7 +208,7 @@ class BaseCrawler:
 
         A bare string is wrapped rather than iterated, since a string is itself
         a sequence of characters. Empty names are dropped: a few crawlers
-        declare a field the source doesn't have, such as Vrutak's anchor price.
+        declare a field the source doesn't have, such as Vrutak's special price.
         """
         names = [spec] if isinstance(spec, str) else list(spec)
         names = [name for name in names if name]
@@ -527,6 +549,25 @@ class BaseCrawler:
 
         return self._with_retry(url, send, attempts)
 
+    def post_json(
+        self,
+        url: str,
+        payload: Any,
+        attempts: int | None = None,
+    ) -> Any:
+        """
+        POST a JSON body and return the decoded JSON response, paced and
+        retried like a download.
+        """
+
+        def send() -> Any:
+            logger.debug(f"Posting JSON to {url}")
+            response = self.client.post(url, json=payload)
+            response.raise_for_status()
+            return response.json()
+
+        return self._with_retry(url, send, attempts)
+
     def fetch_binary(self, url: str, fp: IO[bytes], attempts: int | None = None):
         """
         Download a binary file to a provided location.
@@ -570,29 +611,39 @@ class BaseCrawler:
     def read_csv(self, text: str, delimiter: str = ",") -> DictReader:
         return DictReader(text.splitlines(), delimiter=delimiter)
 
-    def get_zip_contents(
-        self, url: str, suffix: str
-    ) -> Generator[tuple[str, bytes], None, None]:
+    @contextmanager
+    def open_zip(self, url: str) -> Generator[ZipFile, None, None]:
+        """
+        Download a ZIP to a temporary file and open it.
+
+        The temporary file is removed when the context exits.
+        """
         with NamedTemporaryFile(mode="w+b") as temp_zip:
             self.fetch_binary(url, temp_zip)
             temp_zip.seek(0)
 
             with ZipFile(temp_zip, "r") as zip_fp:
-                for file_info in zip_fp.infolist():
-                    if not file_info.filename.endswith(suffix):
-                        continue
+                yield zip_fp
 
-                    logger.debug(f"Processing file: {file_info.filename}")
+    def get_zip_contents(
+        self, url: str, suffix: str
+    ) -> Generator[tuple[str, bytes], None, None]:
+        with self.open_zip(url) as zip_fp:
+            for file_info in zip_fp.infolist():
+                if not file_info.filename.endswith(suffix):
+                    continue
 
-                    try:
-                        with zip_fp.open(file_info) as file:
-                            xml_content = file.read()
-                            yield (file_info.filename, xml_content)
-                    except Exception as e:
-                        logger.error(
-                            f"Error processing file {file_info.filename}: {e}",
-                            exc_info=True,
-                        )
+                logger.debug(f"Processing file: {file_info.filename}")
+
+                try:
+                    with zip_fp.open(file_info) as file:
+                        xml_content = file.read()
+                        yield (file_info.filename, xml_content)
+                except Exception as e:
+                    logger.error(
+                        f"Error processing file {file_info.filename}: {e}",
+                        exc_info=True,
+                    )
 
     @staticmethod
     def parse_price(
@@ -673,6 +724,29 @@ class BaseCrawler:
             if unicodedata.category(c) != "Mn"
         )
 
+    @staticmethod
+    def parse_anchor_date(value: str) -> str:
+        """
+        Parse an anchor price date published by the chain, best-effort.
+
+        Args:
+            value: Date such as "2.5.2025", "02.05.2025.", "02052025" or
+                "2025-05-02"
+
+        Returns:
+            ISO date, or "" if the value isn't a recognized date
+        """
+        # Clean up common noise: trailing dots, double dots
+        value = value.strip().rstrip(".").replace("..", ".")
+
+        for fmt in ("%d.%m.%Y", "%d.%m.%y", "%d%m%Y", "%Y-%m-%d"):
+            try:
+                return datetime.datetime.strptime(value, fmt).date().isoformat()
+            except ValueError:
+                continue
+
+        return ""
+
     def fix_product_data(self, data: dict[str, Any]) -> dict[str, Any]:
         """
         Do any cleaning or transformation of the Product data here.
@@ -684,6 +758,15 @@ class BaseCrawler:
             The cleaned or transformed data
         """
         # Common fixups for all crawlers
+        if SCIENTIFIC_BARCODE.match(data["barcode"].strip()):
+            if not self._scientific_barcode_logged:
+                self._scientific_barcode_logged = True
+                logger.warning(
+                    f"{self.CHAIN}: barcode in scientific notation "
+                    f"({data['barcode']!r}), using the chain product ID instead"
+                )
+            data["barcode"] = ""
+
         if data["barcode"] == "":
             data["barcode"] = f"{self.CHAIN}:{data['product_id']}"
         data["barcode"] = data["barcode"].replace('"', "").replace("'", "").strip()
@@ -702,8 +785,24 @@ class BaseCrawler:
             else:
                 data["price"] = data["special_price"]
 
-        if data.get("anchor_price") is not None and not data.get("anchor_price_date"):
-            data["anchor_price_date"] = datetime.date(2025, 5, 2).isoformat()
+        # A price of 0 means the chain publishes none for the row. KTC and
+        # Eurospin fill empty special prices and 30-day lows with 0.00, and
+        # several chains do the same for the anchor price. The importer already
+        # reads 0 as no price; doing it here makes the archive agree.
+        for field in ("special_price", "best_price_30", "anchor_price"):
+            if data.get(field) == 0:
+                data[field] = None
+
+        # A date published per product wins over the one stated in the header
+        source_date = self.parse_anchor_date(data.get("anchor_price_date") or "")
+        if data.get("anchor_price") is None:
+            data["anchor_price_date"] = None
+        elif source_date:
+            data["anchor_price_date"] = source_date
+        elif self.ANCHOR_PRICE_DATE:
+            data["anchor_price_date"] = self.ANCHOR_PRICE_DATE.isoformat()
+        else:
+            data["anchor_price_date"] = None
 
         # Distinguish "no promotion" from "chain publishes a name for it"
         if data.get("special_sale_type") is not None:
@@ -713,6 +812,22 @@ class BaseCrawler:
             data["unit_price"] = data["price"]
 
         return data
+
+    def keep_row(self, row: dict[str, str]) -> bool:
+        """
+        Decide, before parsing, whether a CSV row is a product to keep.
+
+        For rows a chain publishes that are not products for sale, such as
+        testers and coupons without a price. Skipping them here keeps them out
+        of the per-row error log in parse_csv.
+
+        Args:
+            row: The row as read, keyed by the column names in the file
+
+        Returns:
+            True to parse the row, False to skip it
+        """
+        return True
 
     def parse_csv_row(self, row: dict) -> Product:
         """
@@ -846,6 +961,8 @@ class BaseCrawler:
 
         products = []
         for row in reader:
+            if not self.keep_row(row):
+                continue
             try:
                 product = self.parse_csv_row(row)
             except Exception:
@@ -890,8 +1007,65 @@ class BaseCrawler:
 
         return zip_urls_by_date
 
+    def get_mapped_store(self, store_id: str, name: str) -> Store:
+        """
+        Build a store from its row in enrichment/stores.csv.
+
+        For chains whose files carry no usable store address. An unknown store
+        is kept with empty details, so its prices are not lost.
+
+        Args:
+            store_id: Store code, as in the code column of enrichment/stores.csv
+            name: Store name
+
+        Returns:
+            Store with the type and address from the map, without products
+        """
+        info = load_store_map(self.CHAIN).get(store_id)
+        if info is None:
+            logger.warning(
+                f"Unknown {self.CHAIN} store {store_id}, "
+                "add it to enrichment/stores.csv"
+            )
+            info = {}
+
+        return Store(
+            chain=self.CHAIN,
+            store_id=store_id,
+            name=name,
+            store_type=info.get("type", ""),
+            city=info.get("city", ""),
+            street_address=info.get("address", ""),
+            zipcode=info.get("zipcode", ""),
+        )
+
+    def iter_stores(self, date: datetime.date) -> Generator[Store, None, None]:
+        """
+        Yield the chain's stores for the date, each one when it is complete.
+
+        crawl_chain writes each store as it comes and drops it, so a crawler
+        that overrides this keeps only about one store in memory. After a
+        store is yielded, nothing in the crawler may refer to it or its items.
+
+        An override must be a generator function (`yield`): crawl_chain calls
+        `close()` on the result. An exception ends the chain, and the stores
+        yielded before it are kept.
+        """
+        if type(self).get_all_products is BaseCrawler.get_all_products:
+            raise NotImplementedError(
+                f"{type(self).__name__} must override iter_stores or get_all_products"
+            )
+        # Crawlers not converted yet: all stores in memory, then one at a time
+        yield from self.get_all_products(date)
+
     def get_all_products(self, date: datetime.date) -> list[Store]:
-        raise NotImplementedError()
+        """
+        All stores for the date as a list, for tests and __main__ blocks.
+
+        A crawler overrides this instead of iter_stores only if it keeps all
+        its stores in memory anyway.
+        """
+        return list(self.iter_stores(date))
 
     def crawl(self, date: datetime.date) -> list[Store]:
         name = self.CHAIN.capitalize()

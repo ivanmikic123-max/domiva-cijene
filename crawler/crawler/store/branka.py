@@ -63,7 +63,8 @@ class BrankaCrawler(BaseCrawler):
 
     Branka publishes daily CSV price lists for two store locations
     (Hipermarket and Supermarket, both in Varazdin) on their /cjenik page.
-    CSV files are encoded in windows-1250 and use semicolon delimiters.
+    CSV files use semicolon delimiters, windows-1250 until 2026-11-30 and
+    UTF-8 with a BOM since 2026-12-02.
     """
 
     CHAIN = "branka"
@@ -74,12 +75,28 @@ class BrankaCrawler(BaseCrawler):
     # generous; it exists to reject misparses, not to bound the index.
     MAX_FILE_AGE_DAYS = 40
 
+    # The date in the header of the anchor price column until 2026-11-13.
+    # Since 2026-11-14 the anchor price is BAZNA_CIJENA (same values), whose
+    # header has no date. Its date was per product in DATUM_BAZNE_CIJENE
+    # ("02.05.2025 00:00:00.000") until 2026-11-30; the files of 2026-12-02
+    # have no date. See parse_csv_row.
+    ANCHOR_PRICE_DATE = datetime.date(2025, 5, 2)
+    HEADER_DATE_ANCHOR_COLUMN = "SIDRENA_CIJENA_NA_02_05_25"
+    ANCHOR_DATE_COLUMN = "DATUM_BAZNE_CIJENE"
+
+    # Added 2026-12-02, e.g. "11,27 EUR/L", empty for about 1/4 of the rows.
+    # Without a value, or with 0, the unit price is the MPC, as in older files.
+    UNIT_PRICE_COLUMN = "CIJENA_ZA_JEDINICU_MJERE"
+
     PRICE_MAP = {
         "price": ("MPC", True),
-        "unit_price": ("MPC", True),
-        "anchor_price": ("SIDRENA_CIJENA_NA_02_05_25", False),
+        "unit_price": (UNIT_PRICE_COLUMN, False),
+        "anchor_price": ((HEADER_DATE_ANCHOR_COLUMN, "BAZNA_CIJENA"), False),
     }
 
+    # OBLIK_PRODAJE is the form of sale, so far only "Po odluci (nova cijena
+    # važeća)". MPC is the price charged and Branka publishes no separate
+    # special price, so special_price is left empty.
     FIELD_MAP = {
         "product_id": ("SIFRA", True),
         "product": ("NAZIV", True),
@@ -88,11 +105,12 @@ class BrankaCrawler(BaseCrawler):
         "unit": ("JEDINICA_MJERE", False),
         "barcode": ("BARKOD", False),
         "category": ("NAZIV_KATEGORIJE", False),
+        "special_sale_type": ("OBLIK_PRODAJE", False),
     }
 
     REQUIRED_COLUMNS = [
         "MPC",
-        "SIDRENA_CIJENA_NA_02_05_25",
+        (HEADER_DATE_ANCHOR_COLUMN, "BAZNA_CIJENA"),
         "SIFRA",
         "NAZIV",
         "MARKA",
@@ -100,10 +118,20 @@ class BrankaCrawler(BaseCrawler):
         "BARKOD",
     ]
 
+    # The first two aren't required by NN 101/2026, so the chain may drop
+    # them. The next two were added on 2026-11-14, the last on 2026-12-02.
+    # Since 2026-12-02 NAZIV_KATEGORIJE and DATUM_BAZNE_CIJENE are gone.
     OPTIONAL_COLUMNS = [
         "NETO_KOLICINA",
         "NAZIV_KATEGORIJE",
+        ANCHOR_DATE_COLUMN,
+        "OBLIK_PRODAJE",
+        UNIT_PRICE_COLUMN,
     ]
+
+    def __init__(self):
+        super().__init__()
+        self._nameless_rows = 0
 
     def parse_index(self, content: str) -> list[str]:
         """
@@ -113,7 +141,8 @@ class BrankaCrawler(BaseCrawler):
             content: HTML content of the /cjenik page
 
         Returns:
-            List of absolute CSV URLs found on the page
+            List of absolute CSV URLs found on the page, each once. On
+            2026-12-02 the page listed the files of 2026-11-30 twice.
         """
         soup = BeautifulSoup(content, "html.parser")
         urls = []
@@ -128,7 +157,7 @@ class BrankaCrawler(BaseCrawler):
                 )
             urls.append(href)
 
-        return urls
+        return list(dict.fromkeys(urls))
 
     @staticmethod
     def parse_date_segment(segment: str) -> set[datetime.date]:
@@ -253,8 +282,43 @@ class BrankaCrawler(BaseCrawler):
         Returns:
             List of Product objects parsed from the CSV
         """
-        content = self.fetch_text(csv_url, encodings=["windows-1250"])
-        return self.parse_csv(content, delimiter=";")
+        content = self.fetch_text(csv_url, encodings=["utf-8-sig", "windows-1250"])
+
+        self._nameless_rows = 0
+        products = self.parse_csv(content, delimiter=";")
+        if self._nameless_rows:
+            logger.info(
+                f"Skipped {self._nameless_rows} rows without NAZIV in {csv_url}"
+            )
+        return products
+
+    def keep_row(self, row: dict[str, str]) -> bool:
+        # Rows with no product name: only zero prices until 2026-11-30
+        # (";;;0;;;;;;0;"), a SIFRA and an MPC since 2026-12-02
+        if (row.get("NAZIV") or "").strip():
+            return True
+        self._nameless_rows += 1
+        return False
+
+    def parse_csv_row(self, row: dict) -> Product:
+        # "11,27 EUR/L", "0,30 EUR/pra,": the price, then the unit. The MPC
+        # goes in here, not in fix_product_data, because that drops a row
+        # with MPC 0 and no unit price.
+        unit_price = (row.get(self.UNIT_PRICE_COLUMN) or "").split()
+        row[self.UNIT_PRICE_COLUMN] = unit_price[0] if unit_price else row.get("MPC")
+
+        product = super().parse_csv_row(row)
+        if product.unit_price == 0:
+            product.unit_price = product.price
+
+        # The header date only applies to the old anchor price column
+        if product.anchor_price is not None and (
+            self.HEADER_DATE_ANCHOR_COLUMN not in row
+        ):
+            # "02.05.2025 00:00:00.000": the time is always midnight
+            date_text = (row.get(self.ANCHOR_DATE_COLUMN) or "").split(" ")[0]
+            product.anchor_price_date = self.parse_anchor_date(date_text) or None
+        return product
 
     def get_all_products(self, date: datetime.date) -> list[Store]:
         """

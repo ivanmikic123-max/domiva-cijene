@@ -49,9 +49,23 @@ if [ "${PRESKOCI_CRAWLER:-0}" != "1" ]; then
     trap 'rmdir "$BRAVA" 2>/dev/null || true' EXIT
     # Crawler najviše 90 min (timeout na Linuxu, gtimeout iz coreutils na Macu; bez njih bez ograničenja).
     T=""; command -v timeout >/dev/null 2>&1 && T="timeout 90m"; command -v gtimeout >/dev/null 2>&1 && T="gtimeout 90m"
-    echo "→ $(date '+%F %T') crawler ${DOMIVA_CHAINS:-svi lanci}" | tee -a "$CJENICI/cjenici.log"
-    ( cd "$CRAWLER" && DOMIVA_API_URL="" $T .venv/bin/python -m domiva_export --out "$CJENICI" ${DOMIVA_CHAINS:+--chains "$DOMIVA_CHAINS"} ) >>"$CJENICI/cjenici.log" 2>&1 \
-      || echo "crawler je završio s greškom (izlazni kod $?) — šaljem što postoji"
+    # Boso traži ~14 s razmaka po poslovnici (inače blokira na sat vremena) → ~283 poslovnice ≈ 66 min.
+    # Zato ide USPOREDNO s ostalim lancima, u zasebnom procesu (svaki lanac piše u svoju mapu).
+    GLAVNI=$(echo ",${DOMIVA_CHAINS}," | sed 's/,boso,/,/; s/^,//; s/,$//')
+    BOSO_PID=""
+    if [ "$GLAVNI" != "$DOMIVA_CHAINS" ]; then
+      echo "→ $(date '+%F %T') crawler boso (usporedno)" | tee -a "$CJENICI/cjenici.log"
+      ( cd "$CRAWLER" && DOMIVA_API_URL="" $T .venv/bin/python -m domiva_export --out "$CJENICI" --chains boso ) >>"$CJENICI/cjenici.log" 2>&1 &
+      BOSO_PID=$!
+    fi
+    if [ -n "$GLAVNI" ]; then
+      echo "→ $(date '+%F %T') crawler $GLAVNI" | tee -a "$CJENICI/cjenici.log"
+      ( cd "$CRAWLER" && DOMIVA_API_URL="" $T .venv/bin/python -m domiva_export --out "$CJENICI" --chains "$GLAVNI" ) >>"$CJENICI/cjenici.log" 2>&1 \
+        || echo "crawler je završio s greškom (izlazni kod $?) — šaljem što postoji"
+    fi
+    if [ -n "$BOSO_PID" ]; then
+      wait "$BOSO_PID" || echo "crawler za boso je završio s greškom — šaljem što postoji"
+    fi
   else
     echo "→ prethodno povlačenje još traje — preskačem crawler"
   fi

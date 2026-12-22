@@ -2,10 +2,11 @@ import datetime
 import logging
 import re
 from typing import Optional
+from urllib.parse import unquote
 
 from crawler.store.models import Store
 
-from .base import BaseCrawler
+from .base import BaseCrawler, CrawlerBlocked
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,8 @@ class DukatCrawler(BaseCrawler):
     CHAIN = "dukat"
     BASE_URL = "https://dukat.hr"
     INDEX_URL = f"{BASE_URL}/diskonti"
+
+    ANCHOR_PRICE_DATE = datetime.date(2025, 5, 2)
 
     PRICE_MAP = {
         "price": ("MALOPRODAJNA CIJENA", False),
@@ -67,10 +70,12 @@ class DukatCrawler(BaseCrawler):
     ]
 
     LINK_PATTERN = re.compile(
-        r"/media/\d+/trgovina-[^\"'<>\s]+\.csv",
+        r"/media/[^/\"'<>\s]+/trgovina[^\"'<>\s]+\.csv",
         re.IGNORECASE,
     )
 
+    # Until 2026-12-21:
+    #   trgovina-velike-sredice-11-43000-bjelovar-730026-482-21-12-2026-07-04.csv
     FILENAME_PATTERN = re.compile(
         r"trgovina-(?P<address>.+?)-(?P<zipcode>\d{5})-(?P<city>.+?)-"
         r"(?P<store_id>\d{6})-\d+-"
@@ -78,6 +83,23 @@ class DukatCrawler(BaseCrawler):
         r"\d{2}-\d{2}\.csv$",
         re.IGNORECASE,
     )
+
+    # Since 2026-12-22 (Domiva): no separators between the parts, URL-encoded:
+    #   TRGOVINAVelike_Sredice_11_43000_Bjelovar73002648322.12.202607-04.CSV
+    #   (store 730026, sequence 483, 22.12.2026, 07-04)
+    FILENAME_PATTERN_2026_12 = re.compile(
+        r"TRGOVINA(?P<address>.+?)_(?P<zipcode>\d{5})_(?P<city>[^/]+?)"
+        r"(?P<store_id>\d{6})\d+?"
+        r"(?P<day>\d{2})\.(?P<month>\d{2})\.(?P<year>\d{4})"
+        r"\d{2}-\d{2}\.csv$",
+        re.IGNORECASE,
+    )
+
+    def match_filename(self, path: str) -> Optional[re.Match]:
+        name = unquote(path)
+        return self.FILENAME_PATTERN.search(name) or self.FILENAME_PATTERN_2026_12.search(
+            name
+        )
 
     def parse_index(self, html: str, date: datetime.date) -> list[str]:
         """Find all CSV links on the index page that match the requested date."""
@@ -88,7 +110,7 @@ class DukatCrawler(BaseCrawler):
                 continue
             seen.add(path)
 
-            m = self.FILENAME_PATTERN.search(path)
+            m = self.match_filename(path)
             if not m:
                 logger.debug(f"Skipping link, filename did not match pattern: {path}")
                 continue
@@ -108,13 +130,13 @@ class DukatCrawler(BaseCrawler):
 
     def parse_store_from_url(self, url: str) -> Optional[Store]:
         """Extract store information from the CSV URL filename."""
-        m = self.FILENAME_PATTERN.search(url)
+        m = self.match_filename(url)
         if not m:
             logger.warning(f"URL doesn't match expected pattern: {url}")
             return None
 
-        address = m.group("address").replace("-", " ").title()
-        city = m.group("city").replace("-", " ").title()
+        address = re.sub(r"[-_]+", " ", m.group("address")).strip().title()
+        city = re.sub(r"[-_]+", " ", m.group("city")).strip().title()
         zipcode = m.group("zipcode")
         store_id = m.group("store_id")
 
@@ -147,8 +169,16 @@ class DukatCrawler(BaseCrawler):
                 logger.warning(f"Skipping CSV {url} due to store parsing failure")
                 continue
 
-            text = self.fetch_text(url, encodings=["windows-1250"])
-            store.items = self.parse_csv(text, delimiter=",")
+            # A store that fails after the retries is skipped, not the chain
+            try:
+                text = self.fetch_text(url, encodings=["windows-1250"])
+                store.items = self.parse_csv(text, delimiter=",")
+            except CrawlerBlocked:
+                raise
+            except Exception as e:
+                logger.error(f"Error processing CSV from {url}: {e}", exc_info=True)
+                continue
+
             stores.append(store)
 
         return stores

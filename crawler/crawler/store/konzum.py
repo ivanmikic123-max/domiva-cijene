@@ -3,7 +3,7 @@ import logging
 import re
 import time
 import urllib.parse
-from typing import List
+from typing import Any, Generator, List
 
 import httpx
 from bs4 import BeautifulSoup
@@ -47,7 +47,23 @@ class KonzumCrawler(BaseCrawler):
     """Seconds between sweep rounds, to spread the retries out in time."""
 
     REQUEST_BUDGET = 800
-    """Runaway guard on price list requests per run; a full recovery costs ~490."""
+    """
+    Runaway guard on price list requests per run; a full recovery cost ~490
+    requests for 188 lists. A bigger index raises it to REQUEST_BUDGET_PER_LIST
+    per listed price list.
+    """
+
+    REQUEST_BUDGET_PER_LIST = 4
+
+    MAX_INDEX_PAGES = 30
+    """Runaway guard on index pages; 2026-11-17 had 12 pages of 50 stores."""
+
+    ANCHOR_PRICE_DATE = datetime.date(2025, 5, 2)
+
+    # Since 2026-11-17 the anchor price column is "BAZNA CIJENA". Its values
+    # match the old 2.5.2025 anchor prices, but the header states no date and
+    # the new non-food products have one too, so these rows get no date.
+    NEW_ANCHOR_PRICE_COLUMN = "BAZNA CIJENA"
 
     # Mapping for price fields
     PRICE_MAP = {
@@ -57,6 +73,7 @@ class KonzumCrawler(BaseCrawler):
         "special_price": ("MPC ZA VRIJEME POSEBNOG OBLIKA PRODAJE", False),
         "best_price_30": ("NAJNIŽA CIJENA U POSLJEDNIH 30 DANA", False),
         "anchor_price": ("SIDRENA CIJENA NA 2.5.2025", False),
+        "new_anchor_price": (NEW_ANCHOR_PRICE_COLUMN, False),
     }
 
     # Mapping for other fields
@@ -68,12 +85,17 @@ class KonzumCrawler(BaseCrawler):
         "unit": ("JEDINICA MJERE", False),
         "barcode": ("BARKOD", False),
         "category": ("KATEGORIJA PROIZVODA", False),
+        "special_sale_type": ("NAZIV POSEBNOG OBLIKA PRODAJE", False),
+    }
+
+    BOOL_MAP = {
+        "on_special": ("POSEBAN OBLIK PRODAJE", False),
     }
 
     REQUIRED_COLUMNS = [
         "MALOPRODAJNA CIJENA",
         "CIJENA ZA JEDINICU MJERE",
-        "SIDRENA CIJENA NA 2.5.2025",
+        ("SIDRENA CIJENA NA 2.5.2025", NEW_ANCHOR_PRICE_COLUMN),
         "NAZIV PROIZVODA",
         "ŠIFRA PROIZVODA",
         "MARKA PROIZVODA",
@@ -81,15 +103,48 @@ class KonzumCrawler(BaseCrawler):
         "BARKOD",
     ]
 
-    # Not required by NN 101/2026, so the chain may drop them when it switches.
+    # The first four aren't required by NN 101/2026, so the chain may drop
+    # them. The last two were added on 2026-11-17; older files don't have them.
     OPTIONAL_COLUMNS = [
         "NETO KOLIČINA",
         "KATEGORIJA PROIZVODA",
         "MPC ZA VRIJEME POSEBNOG OBLIKA PRODAJE",
         "NAJNIŽA CIJENA U POSLJEDNIH 30 DANA",
+        "POSEBAN OBLIK PRODAJE",
+        "NAZIV POSEBNOG OBLIKA PRODAJE",
     ]
 
     ADDRESS_PATTERN = re.compile(r"(.*) (\d{5}) (.*)")
+
+    FILE_DATE_PREFIX = re.compile(r"^\d{8}-")
+    """Price list file names start with the date, e.g. "20261127-SUPER,..."."""
+
+    OIB_PATTERN = re.compile(r"\d{11}")
+    """Since 2026-12-09 the file name continues with Konzum's OIB."""
+
+    TYPED_STORE_CODE_PATTERN = re.compile(r"([A-Z]+)-(\d+)")
+    """Since 2026-12-09 the store code starts with the store type, e.g. "SUPER-0204"."""
+
+    def fix_product_data(self, data: dict[str, Any]) -> dict[str, Any]:
+        new_anchor_price = data.pop("new_anchor_price", None)
+        on_special = data.pop("on_special", None)
+        data = super().fix_product_data(data)
+
+        if data.get("anchor_price") is None and new_anchor_price is not None:
+            data["anchor_price"] = new_anchor_price
+            data["anchor_price_date"] = None
+
+        # Since 2026-11-17 the chain publishes one price column plus a DA/NE
+        # flag and the name of the special form of sale, without a separate
+        # special price. On sale rows the published price is the sale price:
+        # checked against the 2026-11-14 file of one store, it equals the old
+        # special price for 663 of 681 rows. The regular price is no longer
+        # published.
+        on_sale = on_special or data.get("special_sale_type")
+        if on_sale and data.get("special_price") is None:
+            data["special_price"] = data["price"]
+
+        return data
 
     def parse_index(self, content: str) -> list[str]:
         """
@@ -104,55 +159,75 @@ class KonzumCrawler(BaseCrawler):
 
         soup = BeautifulSoup(content, "html.parser")
 
+        # Since 2026-11-27 the links point to the files on CloudFront. Each
+        # price list has two links (the title and the download button).
         urls = []
-        csv_links = soup.select("a[format='csv']")
-
-        for link in csv_links:
-            href = link.get("href")
-            if href:
-                urls.append(f"{self.BASE_URL}{href}")
+        for link in soup.select("a[href]"):
+            url = urllib.parse.urljoin(self.BASE_URL, str(link.get("href")))
+            if urllib.parse.urlparse(url).path.lower().endswith(".csv"):
+                urls.append(url)
 
         return list(set(urls))
 
     def parse_store_info(self, url: str) -> Store:
         """
-        Extracts store information from a CSV download URL.
+        Extracts store information from a price list URL.
 
         Args:
-            url: CSV download URL with store information in the query parameters
+            url: Price list URL; its file name is the date and the store info
 
         Returns:
-            Store object with parsed store information, or None if parsing fails
+            Store object with parsed store information
+
+        Raises:
+            ValueError: The file name has no store info that can be parsed.
         """
 
         logger.debug(f"Parsing store information from URL: {url}")
 
-        parsed_url = urllib.parse.urlparse(url)
-        query_params = urllib.parse.parse_qs(parsed_url.query)
-        title = urllib.parse.unquote(query_params.get("title", [""])[0])
-        title = title.replace("_", " ")
+        file_name = urllib.parse.unquote(urllib.parse.urlparse(url).path)
+        title = self.FILE_DATE_PREFIX.sub("", file_name.rsplit("/", 1)[-1])
 
         if not title:
-            raise ValueError(f"No title parameter found in URL: {url}")
+            raise ValueError(f"No file name found in URL: {url}")
 
         logger.debug(f"Decoded title: {title}")
 
         parts = [part.strip() for part in title.split(",")]
-        if len(parts) < 6:  # Ensure we have the expected number of parts
+        if len(parts) < 6:
             raise ValueError(f"Invalid CSV title format: {title}")
 
-        # Extract store type
-        store_type = (parts[0]).lower()
-        store_id = parts[2] if len(parts) == 6 else parts[3]
+        # In both formats the store code is the fourth part from the end. The
+        # address before it may contain a comma:
+        #   SUPER,ŽITNA 1A 10310 IVANIĆ GRAD,0204,113814,27.11.2026, 05-23.CSV
+        #   SUPERMARKET,CARLOTTA GRISI 5, SVETI ANTON 52466 NOVIGRAD,3274,1332,19.05.2025, 05-52.CSV
+        # Since 2026-12-09 the names start with the OIB and a store kind, and
+        # the old store type is a prefix of the code. The crawler takes the type
+        # from the prefix, so the stores keep the types they have in the
+        # database (super, mali, maxi, webshop); the store kind is not used:
+        #   62226620908,SUPERMARKET,ŽITNA 1A 10310 IVANIĆ GRAD,SUPER-0204,ROBA,120687,20261209_0522.CSV
+        if self.OIB_PATTERN.fullmatch(parts[0]):
+            m = self.TYPED_STORE_CODE_PATTERN.fullmatch(parts[-4])
+            store_type, store_id = m.groups() if m else ("", "")
+            address = " ".join(parts[2:-4])
+        else:
+            store_type, store_id = parts[0], parts[-4]
+            address = " ".join(parts[1:-4])
 
-        # Format:
-        # SUPERMARKET,REPUBLIKE 1 31300 BELI MANASTIR,0904,1629,21.05.2025, 05-22.CSV
-        # SUPERMARKET,CARLOTTA GRISI 5, SVETI ANTON 52466 NOVIGRAD,3274,1332,19.05.2025, 05-52.CSV
-        m = self.ADDRESS_PATTERN.match(
-            parts[1] if len(parts) == 6 else f"{parts[1]} {parts[2]}"
-        )
+        # Store codes are digits in both formats. Anything else means the file
+        # name format changed again.
+        if not (store_id.isdigit() and address):
+            raise ValueError(f"Invalid CSV title format: {title}")
+
+        # "INTERNET" is the web shop's regional price list (5 regions since
+        # 2026-11-17); other chains call it "webshop".
+        store_type = store_type.lower()
+        if store_type == "internet":
+            store_type = "webshop"
+
+        m = self.ADDRESS_PATTERN.match(address)
         if not m:
-            raise ValueError(f"Could not parse address from: {parts[1]}")
+            raise ValueError(f"Could not parse address from: {address}")
 
         # Extract address components
         street_address = m.group(1).strip().title()
@@ -179,7 +254,7 @@ class KonzumCrawler(BaseCrawler):
         """
         Collect price list URLs from every page of the index.
 
-        An unreadable page costs its ~20 stores, not the whole chain.
+        An unreadable page costs its ~50 stores, not the whole chain.
 
         Raises:
             CrawlerBlocked: Upstream is refusing our requests.
@@ -191,7 +266,7 @@ class KonzumCrawler(BaseCrawler):
         pages_read = 0
         pages_failed = 0
 
-        for page in range(1, 10):
+        for page in range(1, self.MAX_INDEX_PAGES + 1):
             page_url = f"{url}&page={page}"
             try:
                 content = self.fetch_text(page_url)
@@ -206,6 +281,11 @@ class KonzumCrawler(BaseCrawler):
 
             pages_read += 1
             csv_urls.extend(csv_urls_on_page)
+        else:
+            logger.warning(
+                f"Stopped at index page {self.MAX_INDEX_PAGES} without reaching "
+                f"an empty page; later pages are missing from this run"
+            )
 
         if not pages_read:
             raise ValueError(f"No index page could be read for {date}")
@@ -231,11 +311,13 @@ class KonzumCrawler(BaseCrawler):
             ValueError: The file arrived but could not be parsed.
         """
         content = self.fetch_text(csv_url, attempts=self.CSV_ATTEMPTS)
-        return self.parse_csv(content)
+        # Semicolons since 2026-12-09, commas before.
+        header = content.partition("\n")[0]
+        return self.parse_csv(content, delimiter=";" if ";" in header else ",")
 
-    def get_all_products(self, date: datetime.date) -> list[Store]:
+    def iter_stores(self, date: datetime.date) -> Generator[Store, None, None]:
         """
-        Main method to fetch and parse all store, product and price info.
+        Fetch Konzum's price lists and yield the stores one at a time.
 
         Walks the index once, then sweeps the price lists that came back empty
         in further rounds. Roughly half of Konzum's price lists fail per pass,
@@ -245,16 +327,19 @@ class KonzumCrawler(BaseCrawler):
         Args:
             date: The date to search for in the price list.
 
-        Returns:
-            List of Store objects with their products.
+        Yields:
+            Store objects, each with its products.
 
         Raises:
-            ValueError: If no price list is found for the given date.
+            CrawlerBlocked: Upstream refused the index requests.
+            ValueError: Not one index page could be read.
         """
 
         csv_links = self.get_index(date)
-        stores: list[Store] = []
+        collected = 0
 
+        # The stores in the queue have no items: a yielded store is a copy, so
+        # the queue does not keep its products in memory.
         pending: list[tuple[str, Store]] = []
         for url in csv_links:
             try:
@@ -265,6 +350,7 @@ class KonzumCrawler(BaseCrawler):
         sweeps = 0
         dropped = 0
         index_requests = self.requests_made
+        budget = max(self.REQUEST_BUDGET, self.REQUEST_BUDGET_PER_LIST * len(pending))
 
         while pending:
             if sweeps:
@@ -277,11 +363,11 @@ class KonzumCrawler(BaseCrawler):
             stop = False
             missing: list[tuple[str, Store]] = []
             for i, (url, store) in enumerate(pending):
-                if self.requests_made - index_requests >= self.REQUEST_BUDGET:
+                if self.requests_made - index_requests >= budget:
                     missing.extend(pending[i:])
                     stop = True
                     logger.error(
-                        f"Request budget of {self.REQUEST_BUDGET} exhausted "
+                        f"Request budget of {budget} exhausted "
                         f"with {len(missing)} price list(s) unresolved"
                     )
                     break
@@ -313,8 +399,8 @@ class KonzumCrawler(BaseCrawler):
                     dropped += 1
                     continue
 
-                store.items = products
-                stores.append(store)
+                collected += 1
+                yield store.model_copy(update={"items": products})
 
             pending = missing
             if stop or sweeps >= self.SWEEP_ROUNDS:
@@ -334,10 +420,9 @@ class KonzumCrawler(BaseCrawler):
             )
 
         logger.info(
-            f"Collected {len(stores)} of {len(csv_links)} store(s) "
+            f"Collected {collected} of {len(csv_links)} store(s) "
             f"in {spent} price list requests"
         )
-        return stores
 
 
 if __name__ == "__main__":
