@@ -33,6 +33,9 @@ import urllib.error
 import urllib.request
 from decimal import Decimal, ROUND_HALF_UP
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pakiranje import pakiranje  # noqa: E402  (pakiranje u g / ml / kom, vidi pakiranje.py)
+
 OVDJE = os.path.dirname(os.path.abspath(__file__))
 ALATI = os.path.dirname(OVDJE)                       # ~/domiva/alati
 CRAWLER = os.path.join(ALATI, "crawler")
@@ -247,8 +250,14 @@ def ucitaj_dan(db, lanac, mapa, koord):
             redovi.append((s, k, p, centi(r.get("special_price")), centi(r.get("unit_price")),
                            centi(r.get("best_price_30")), centi(r.get("anchor_price"))))
             if k not in meta:
-                u = r.get("unit")
-                meta[k] = json.dumps([r.get("ean"), r.get("name"), r.get("brand"), r.get("net_quantity"),
+                # Lanci upisuju količinu svaki na svoj način (0,2 „kom" = 200 g, „1 l" = 1 kom, ništa…);
+                # web dobiva jedno: pakiranje u g, ml ili kom (ili ništa, pa pogađa iz naziva).
+                try:
+                    q, u = pakiranje(r.get("name"), r.get("net_quantity"), r.get("unit"),
+                                     r.get("price"), r.get("unit_price"))
+                except Exception:  # jedan čudan naziv ne smije srušiti slanje
+                    q, u = None, None
+                meta[k] = json.dumps([r.get("ean"), r.get("name"), r.get("brand"), q,
                                       u if u in JEDINICE else None, r.get("category_raw")], ensure_ascii=False)
             if len(redovi) >= 50000:
                 db.executemany("INSERT OR REPLACE INTO t_c VALUES (?,?,?,?,?,?,?)", redovi)
