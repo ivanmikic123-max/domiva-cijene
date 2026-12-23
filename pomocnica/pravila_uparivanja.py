@@ -76,7 +76,8 @@ _VRSTA = _r(
     r"\bpahulj", r"\bkasa\b", r"\bkasica",
     r"\bdzem", r"\bmarmelad", r"\bpekmez", r"\bkompot", r"\bkandir",
     r"\bjuha\b", r"\bjuhe\b", r"\bjuhu\b", r"\btemeljac", r"\bpire\b", r"\bsalata\b", r"\bburek", r"\bpita\b",
-    r"\bpizza", r"\bgotov", r"\bjelo\b",
+    r"\bpizza", r"\bgotov", r"\bjelo\b", r"\bcarbonar", r"\bbolognes", r"\bdinstan", r"\bporcij",
+    r"\bsa? (sirom|umakom|mesom|piletinom|tunom|sunkom|rizom|mrkvom|povrcem|krumpirom|kobasicom)\b",   # složeno jelo
     r"\bpeanut butter", r"\bmaslac od\b", r"\bresetk", r"\brestk",
 )
 # Uz koje sastojke koja riječ vrste NIJE drugi proizvod (krafna s marmeladom je krafna,
@@ -106,7 +107,7 @@ SAMO_IZA_ALIASA = {"cokolada-bomboni"}
 # Kategorije u kojima je okus sama bit proizvoda: grickalice, hrana za bebe → pravilo 2 ne vrijedi.
 BEZ_PRAVILA_VRSTE = {"slane-grickalice", "hrana-za-bebe"}
 # Oblici u kojima riječ vrste ne znači drugi proizvod.
-_VRSTA_IZUZECI = _r(r"\bmoj kolacic\b", r"\bla bomba\b", r"\bbez arom", r"\bprirodn[a-z]* arom")
+_VRSTA_IZUZECI = _r(r"\bmoj kolacic\b", r"\bla bomba\b", r"\bbez arom", r"\bprirodn[a-z]* arom", r"\bdodatak jelima")
 
 # Začinjeno / s aromom: drugi proizvod, osim kad je sastojak i sam začin, piće, grickalica…
 _ZACINJENO = _r(r"\bzacinj", r"\bzacinsk", r"\bzacinim", r"\bzacinom", r"\bzacin\b", r"\barom")
@@ -124,13 +125,19 @@ _ISKLJUCENJA = {
         r"\b(crn[aoi]?|graham|integ[a-z]*|intg|int|pir|pirov[a-z]*|spelt[a-z]*|jecm[a-z]*|zob[a-z]*|razen[a-z]*|"
         r"heljd[a-z]*|kuk|kukur[a-z]*|riz[a-z]*|slanut[a-z]*|lecin[a-z]*|soj[a-z]*|badem[a-z]*|ljesnj[a-z]*|"
         r"kokos[a-z]*|ora[hs][a-z]*|pistac[a-z]*|kesten[a-z]*|buc[a-z]*|konoplj[a-z]*|lan|lanen[a-z]*|chia|"
-        r"tapiok[a-z]*|krumpir[a-z]*|banan[a-z]*|rogac[a-z]*|amarant[a-z]*|kvinoj[a-z]*|quinoa|proso|prosen[a-z]*|"
+        r"tapiok[a-z]*|krumpir[a-z]*|banan[a-z]*|rogac[a-z]*|amarant[a-z]*|kvinoj[a-z]*|quinoa|proso|prosen[a-z]*|lana|"
         r"teff|bez gl[a-z]*|bezglut[a-z]*|b\.g|gluten[a-z]*|mix|schar|schaer|durum|semol[a-z]*|smjes[a-z]*|"
         r"mjes[a-z]*|punozrn[a-z]*|pun\.? ?zrn[a-z]*|krusn[a-z]*|tamn[a-z]*|polubijel[a-z]*|"
         r"t\W*(?:8|9)\d\d|t\W*1\d\d\d|tip\W*1\d\d\d|1100|1600|850)\b"),
     "maslac": re.compile(r"\b(pistac[a-z]*|kikirik[a-z]*|badem[a-z]*|ljesnj[a-z]*|lesnj[a-z]*|indijsk[a-z]*|ora[hs][a-z]*|"
                          r"kakao|shea|karite|kokos[a-z]*|sezam[a-z]*|tahini|peanut|baklav[a-z]*|kesten[a-z]*)\b"),
     "papirnate_maramice": re.compile(r"\b(vl|vlazn[a-z]*|mokr[a-z]*|baby|bebe|intim[a-z]*|kamilic[a-z]*)\b"),
+    # rum za kolače je pravi rum; „RUM COLA", „RUM CREAM", „RUM KOKOS" (bomboni/liker), „RUM ŠEĆER" (aroma) nisu
+    "rum": re.compile(r"\b(cola|coca|mix|cream|krem[a-z]*|punch|kokos[a-z]*|wafers?|bar|kugl[a-z]*|draz[a-z]*|stangl[a-z]*|"
+                      r"sec[a-z]*|arom[a-z]*|cok[a-z]*|choco[a-z]*|praline|bombon[a-z]*|desert[a-z]*)\b"),
+    # mak za kolače je zrno ili mljeveni; „MAK NADJEV", „MAK KOCKA", „MAK GIBANICA", „MAK BUKETIĆ" nisu
+    "mak": re.compile(r"\b(nadjev[a-z]*|kock[a-z]*|gibanic[a-z]*|buketic[a-z]*|strudl[a-z]*|savijac[a-z]*|kolac[a-z]*|"
+                      r"rolad[a-z]*|cvijet[a-z]*|sjeme za sadnju)\b"),
 }
 
 # --- 3. Svježe voće, povrće i bilje: prerađeni oblik ------------------------------------------
@@ -142,7 +149,7 @@ _PRERADJENO = _r(
     r"\bkisel", r"\bukiselj", r"\bsalamur", r"\bajvar\b", r"\bkonzerv", r"\blimenk", r"\bu ulju\b", r"\bsteriliz",
     r"\bekstrakt", r"\bcaj\b", r"\bokus", r"\bocat\b", r"\bpahulj", r"\bmrvic", r"\bbrasno\b", r"\bsjemenk",
     r"\bkotany", r"\bnadalin", r"\baleva\b", r"\bsafram", r"\bmaestro\b", r"\bmistraz", r"\bderma\b", r"\bluxor\b",
-    r"\bbosko\b", r"\bvegeta\b", r"\bsjeme", r"\bsj\b",
+    r"\bbosko\b", r"\bvegeta\b", r"\bsjeme", r"\bsj\b", r"\bsuh[aeiou]?\b",   # „SMOKVA SUHA" nije svježa smokva
 )
 # Voće koje se ionako prodaje suho ili mljeveno (orašasti plodovi, sjemenke, suho voće):
 # za njih ne vrijedi pravilo 3, nego samo „slano / dimljeno / brašno" (pečeni lješnjak je za kolač).
@@ -166,13 +173,21 @@ _MESO_PRERADJENO = _r(
     r"\bpanir", r"\bsunk", r"\bsalam", r"\bkobas", r"\bpastet", r"\bhrenov", r"\bkonzerv", r"\bu ulju\b",
     r"\bumak", r"\bjuh", r"\btemeljac", r"\bsarma", r"\bjelo\b", r"\bsalat", r"\bprsut", r"\bkulen", r"\bcvarc",
     r"\bmortadel", r"\bdelikates", r"\bnarezak", r"\bu ovitku", r"\bbudzol", r"\bnaresk", r"\bburek", r"\bpita\b",
-    r"\bpizza", r"\bcevap", r"\bpljeskav",
+    r"\bpizza", r"\bcevap", r"\bpljeskav", r"\bdalm",   # „PEČENICA DALM." je suhomesnato
+    r"\bdinst", r"\bporcij", r"\bhipp\b",                # gotova jela i dječje kašice
 )
 _MESO_IZUZECI = _r(r"\bsuh[aiou]? odlez", r"\bsuh[aiou]? odle\b")   # „RAMSTEK SUHO ODLEŽANI" je svjež
 _RIBA_PRERADJENO = _r(
     r"\bpohan", r"\bpanir", r"\bpastet", r"\bnamaz", r"\bsalat", r"\bumak", r"\bjuh", r"\btemeljac", r"\bgotov",
     r"\bjelo\b", r"\bkrem", r"\bburek", r"\bpizza", r"\bstapic", r"\bu brasnu\b",
 )
+
+# Svježa riba i plodovi mora: ni dimljeno, ni u ulju / konzervi, ni u tijestu („DAGNJE DIMLJ. U ULJU",
+# „Kozice u hrskavom tijestu"). Inćuni, tuna u konzervi i bakalar se tako i prodaju (recepti sa skušom i srdelama traže svježe).
+RIBA_SVJEZA = {"oslic_file", "losos_file", "lignje", "skampi", "brancin", "orada", "tuna_svjeza", "dagnje", "sipa",
+               "hobotnica", "pastrva", "som", "saran", "skusa", "srdela"}
+_RIBA_NIJE_SVJEZA = _r(r"\bdimlj", r"\bdim\b", r"\bu ulju\b", r"\bulju\b", r"\bkonzerv", r"\blimenk", r"\btijest",
+                       r"\bhrskav", r"\bmarinir", r"\bsalamur", r"\bporcij")
 
 # --- 5. Općeniti alias, a naziv ima riječ užeg srodnog sastojka -------------------------------
 # „brašno" je Brašno glatko, ali „BRAŠNO KUKURUZN 1 kg" pripada sastojku Kukuruzno brašno.
@@ -431,6 +446,10 @@ def odbij(naziv, alias, kat_sastojka=None, kat_lanca=None, kod=None):
         r = _izvan_aliasa(_RIBA_PRERADJENO, naziv, alias, True)
         if r:
             return f"prerađena riba („{r}\")"
+        if kod in RIBA_SVJEZA:
+            r = _izvan_aliasa(_RIBA_NIJE_SVJEZA, naziv, alias, True)
+            if r:
+                return f"prerađena riba („{r}\")"
     return None
 
 
@@ -451,4 +470,24 @@ def po_masnoci(naziv, kod, kodovi):
     mm = float(m.group(1) + "." + (m.group(2) or "0"))
     novi = "mlijeko_punomasno" if 3.2 <= mm <= 4.5 else "mlijeko_obrano" if mm <= 0.9 else None
     return novi if novi in kodovi else kod
+
+
+# --- 7. Bez glutena ------------------------------------------------------------------------
+# „Druid Tjestenina Penne bez glutena" nije obični penne (više nego dvostruko skuplji, drugi kupac):
+# tjestenina, kruh/peciva i brašno bez glutena idu svom sastojku „… bez glutena".
+_BEZ_GLUTENA = re.compile(r"\b(bez\W*glut[a-z]*|bezglut[a-z]*|gluten\W*free|glutenfree|senza glutine|glutenfrei|"
+                          r"b\.\W?g(l)?\b|schar|schaer)\b")
+_BEZ_GLUTENA_ZA = {"tjestenina": "tjestenina_bez_glutena", "kruh": "kruh_bez_glutena", "peciva": "kruh_bez_glutena",
+                   "brasna-i-smjese": "brasno_bezglutensko"}
+
+
+def bez_glutena(naziv, marka, kod, kat, kodovi):
+    """Kod sastojka bez glutena kad naziv ili marka kažu „bez glutena" (tjestenina, kruh, brašno);
+    inače kod."""
+    novi = _BEZ_GLUTENA_ZA.get(kat)
+    if not novi or kod == novi or novi not in kodovi:
+        return kod
+    if kat == "brasna-i-smjese" and not kod.startswith("brasno"):
+        return kod
+    return novi if _BEZ_GLUTENA.search(naziv) or _BEZ_GLUTENA.search(marka or "") else kod
 

@@ -63,6 +63,7 @@ _RASUTO = re.compile(
 _CESNJAK = re.compile(r"\b(č|c)e[sš]njak", re.IGNORECASE)
 _JAJA_ZAGRADA = re.compile(r"\bjaja\b.*\((\d{1,2})\)", re.IGNORECASE)
 GRAMA_PO_GLAVICI_CESNJAKA = 50
+NAJVECE_PAKIRANJE = 1_000_000   # g ili ml (1000 kg / 1000 l)
 
 
 def _f(s: str) -> float:
@@ -92,7 +93,8 @@ def kandidati_iz_naziva(naziv: str) -> list[tuple[float, str]]:
             k = _KOSA.search(n)
             if k and 2 <= int(k.group(1)) <= 5000:
                 out.append((int(k.group(1)) * q * f, b))   # „0,5L ... 4/1" = 4 boce (ako cijena to potvrdi)
-    return [c for c in out if c[0] > 0]
+    # više od 1000 kg/l u pakiranju nije gramaža nego šifra („TENISICE Y1708089L", „VREĆE 1000X1250,240L")
+    return [c for c in out if 0 < c[0] <= NAJVECE_PAKIRANJE]
 
 
 def iz_naziva(naziv: str) -> tuple[float, str] | None:
@@ -128,6 +130,15 @@ def _je_tekucina(naziv: str, u: str | None) -> bool:
 
 def pakiranje(naziv: str | None, q: float | None, u: str | None,
               cijena: float | None, jedinicna: float | None) -> tuple[float | None, str | None]:
+    """(količina, 'g'|'ml'|'kom') ili (None, None); nemoguće veliko pakiranje (šifra, krivi upis) → (None, None)."""
+    kol, jed = _pakiranje(naziv, q, u, cijena, jedinicna)
+    if kol is not None and kol > (NAJVECE_PAKIRANJE if jed != "kom" else 100_000):
+        return None, None
+    return kol, jed
+
+
+def _pakiranje(naziv: str | None, q: float | None, u: str | None,
+               cijena: float | None, jedinicna: float | None) -> tuple[float | None, str | None]:
     """
     (količina, 'g'|'ml'|'kom') ili (None, None).
     q/u = upisana neto količina i jedinica (g/kg/ml/l/kom ili None), cijena i jedinicna u eurima.

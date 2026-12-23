@@ -35,8 +35,9 @@ from decimal import Decimal, ROUND_HALF_UP
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pakiranje import pakiranje  # noqa: E402  (pakiranje u g / ml / kom, vidi pakiranje.py)
+from grupiranje import Grupiranje, kljuc_eana  # noqa: E402  (isti proizvod u svim lancima, vidi grupiranje.py)
 from pravila_uparivanja import (odbij, srodni_sastojci, uzi_sastojak, preradjeni_parovi, preradjeni_za,  # noqa: E402
-                                 ista_kategorija, istovrsni_za, po_masnoci)  # noqa: E402  (kad alias ipak nije taj sastojak)
+                                 ista_kategorija, istovrsni_za, po_masnoci, bez_glutena)  # noqa: E402  (kad alias ipak nije taj sastojak)
 
 OVDJE = os.path.dirname(os.path.abspath(__file__))
 ALATI = os.path.dirname(OVDJE)                       # ~/domiva/alati
@@ -45,11 +46,11 @@ SIROVO = os.path.join(ALATI, "cjenici", "raw")
 LOG_CRAWLERA = os.path.join(ALATI, "cjenici", "cjenici.log")
 KOORDINATE = os.path.join(CRAWLER, "enrichment", "stores.csv")
 
-# Lorenco, Brodokomerc, Bure i Djelo Vodice namjerno izostavljeni (Ivan 16.10.2026.; Bure i Djelo Vodice blokiraju GitHub). dm je zadnji — cjenik objavi tek ~08:30–09:00.
+# Lorenco, Brodokomerc, Bure i Djelo Vodice namjerno izostavljeni (Ivan 16.10.2026.; Bure i Djelo Vodice blokiraju GitHub). Roto izbačen 23.12.2026. (Ivan): od 26.11. šalje barkodove pokvarene u Excelu („3,85889E+12"), pa se ne može usporediti s drugim lancima. dm je zadnji — cjenik objavi tek ~08:30–09:00.
 LANCI = [
     "boso", "branka", "dukat", "eurospin",
     "gavranovic", "jadranka_trgovina", "kaufland", "konzum", "ktc", "lidl", "metro",
-    "ntl", "plodine", "ribola", "roto", "spar", "stanic", "stridon", "studenac", "tommy",
+    "ntl", "plodine", "ribola", "spar", "stanic", "stridon", "studenac", "tommy",
     "trgocentar", "trgovina-krk", "vrutak", "zabac", "dm",
 ]
 OPERACIJA_PO_PAKETU = 20000
@@ -133,6 +134,7 @@ def otvori_stanje(put):
       lanac TEXT, k TEXT, meta TEXT, PRIMARY KEY (lanac, k)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS lanci (lanac TEXT PRIMARY KEY, datum TEXT);
     CREATE TABLE IF NOT EXISTS mapirano (lanac TEXT, k TEXT, PRIMARY KEY (lanac, k)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS grupirano (lanac TEXT, k TEXT, v TEXT, PRIMARY KEY (lanac, k)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS geokod (kljuc TEXT PRIMARY KEY, lat REAL, lng REAL) WITHOUT ROWID;
     """)
     return db
@@ -302,7 +304,19 @@ LEFT JOIN sa ON sa.k = agg.k AND sa.rn = 1
 """
 
 
-def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi):
+def ucitaj_grupiranje(db):
+    """Grupiranje iz zadnjeg poslanog stanja svih lanaca (proizvodi koji su danas novi grupiraju se prema njemu)."""
+    t0 = time.time()
+    redovi = []
+    for lanac, k, meta in db.execute("SELECT lanac, k, meta FROM proizvodi"):
+        e, naz, b, q, u = json.loads(meta)[:5]
+        redovi.append((lanac, k, e, naz, b, q, u))
+    g = Grupiranje(redovi)
+    ispis(f"grupiranje: {len(redovi)} proizvoda, {len(g.grupe)} EAN grupa, {time.time() - t0:.0f}s")
+    return g
+
+
+def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi, grupiranje=None):
     mapa = os.path.join(SIROVO, datum, lanac)
     cijene_put = os.path.join(mapa, "prices.ndjson.gz")
     if not os.path.exists(cijene_put):
@@ -338,6 +352,14 @@ def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi):
             db.execute("DELETE FROM cijene WHERE lanac = ?", (lanac,))
             db.execute("DELETE FROM proizvodi WHERE lanac = ?", (lanac,))
             db.execute("DELETE FROM poslovnice WHERE lanac = ?", (lanac,))
+            db.execute("DELETE FROM grupirano WHERE lanac = ?", (lanac,))
+        elif grupiranje is not None and "grupa" in na_serveru:
+            # Server broji proizvode s grupom; ne slaže se s lokalnim (novi server, ručna izmjena) → pošalji sve grupe
+            lok_g = db.execute("""SELECT COUNT(*) FROM grupirano g JOIN proizvodi p ON p.lanac = g.lanac AND p.k = g.k
+                                  WHERE g.lanac = ? AND json_extract(g.v, '$[0]') IS NOT NULL""", (lanac,)).fetchone()[0]
+            if lok_g != na_serveru["grupa"]:
+                ispis(f"{lanac:18} server ima {na_serveru['grupa']} proizvoda s grupom, lokalno {lok_g} → šaljem sve grupe")
+                db.execute("DELETE FROM grupirano WHERE lanac = ?", (lanac,))
 
         # Poslovnice: nove ili promijenjene
         for k, m in db.execute("""SELECT t.k, t.meta FROM t_s t
@@ -364,6 +386,7 @@ def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi):
         meta = dict(db.execute("SELECT k, meta FROM t_p").fetchall())
         stari = {k: (m, s, c) for k, m, s, c in
                  db.execute("SELECT k, meta, sazetak, cijena FROM proizvodi WHERE lanac = ?", (lanac,))}
+        grupe_stare = dict(db.execute("SELECT k, v FROM grupirano WHERE lanac = ?", (lanac,)).fetchall())
         p_ops = []
         imaju_cijenu = set()
         for k, mn, uob, mx, sid, bp in db.execute(SAZETAK_SQL, {"l": lanac}).fetchall():
@@ -374,17 +397,28 @@ def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi):
             cij = json.dumps([mn, uob, mx])
             saz = json.dumps([mn, uob, mx, sid, bp])
             st = stari.get(k)
-            if st and st[0] == m and st[1] == saz:
-                continue
             e, naz, b, q, u, c = json.loads(m)
+            # Grupa (isti proizvod u drugim lancima) i gramaža po većini lanaca kad je vlastita očito kriva
+            gr = None
+            if grupiranje is not None:
+                gr, q, u = grupiranje.odredi(lanac, k, e, naz, b, q, u)
+                v = json.dumps([gr, q, u])
+            if st and st[0] == m and st[1] == saz and (grupiranje is None or grupe_stare.get(k) == v):
+                continue
             o = {"t": "p", "k": k, "e": e, "n": naz, "b": b, "q": q, "u": u, "c": c,
                  "min": mn, "uob": uob, "max": mx, "sid": sid, "bp": bp}
+            if grupiranje is not None:
+                o["g"] = gr
+                db.execute("INSERT OR REPLACE INTO grupirano VALUES (?,?,?)", (lanac, k, v))
+            else:
+                o["g"] = kljuc_eana(e)   # grupiranje nije uspjelo: barem isti EAN
             if not st or st[2] != cij:
                 o["h"] = 1
             p_ops.append(o)
             db.execute("INSERT OR REPLACE INTO proizvodi VALUES (?,?,?,?,?)", (lanac, k, m, saz, cij))
         nestali = [k for k in stari if k not in imaju_cijenu]
         db.executemany("DELETE FROM proizvodi WHERE lanac = ? AND k = ?", [(lanac, k) for k in nestali])
+        db.executemany("DELETE FROM grupirano WHERE lanac = ? AND k = ?", [(lanac, k) for k in nestali])
 
         ops += p_ops
         ops += [{"t": "c", "s": s, "k": k, "p": p, "sp": sp, "up": up, "b30": b30, "a": a}
@@ -465,9 +499,11 @@ def prah_nije_sastojak(naziv_norm, rijeci_aliasa):
     return bool(_PRAH.search(naziv_norm)) and not any(r.startswith(d) for r in rijeci_aliasa for d in PRAH_DOPUSTENO)
 
 
-def je_okus(naziv_norm, pocetak_aliasa, rijeci_aliasa):
-    """Stoji li ispred aliasa riječ vrste proizvoda koja nije dio aliasa?"""
+def je_okus(naziv_norm, pocetak_aliasa, rijeci_aliasa, kat=None):
+    """Stoji li ispred aliasa riječ vrste proizvoda koja nije dio aliasa? („ZAČIN KUMIN" je začin kumin.)"""
     vrste_aliasa = {vrsta_rijeci(r) for r in rijeci_aliasa} - {None}
+    if kat == "zacini":
+        vrste_aliasa.add("zacin")
     for r in re.findall(r"[a-z]+", naziv_norm[:pocetak_aliasa]):
         v = vrsta_rijeci(r)
         if v is not None and v not in vrste_aliasa:
@@ -488,6 +524,36 @@ def normaliziraj(tekst):
 _JED = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l|kom|kn|eur|€|%)\b", re.ASCII)
 _BROJ = re.compile(r"\b\d+(?:[.,]\d+)?\b", re.ASCII)
 _INTERP = re.compile(r"[.,;:!?()\[\]{}\"'`/\\|+*=<>~^&$#@%€]")
+
+
+# Uz kratki alias na početku naziva znači da je to nešto drugo: gotovo jelo („GRAH S KOBASICOM",
+# „SIPA SA SLANUTKOM PORCIJA"), drugi orah, igračka/čaj („JAJE IZNENAĐENJA", „JAJE ZA ČAJ"), napitak.
+_KRATKA_NE = re.compile(r"\b(s|sa|i|u)\s+(?!ulju|ulje|vlastit|salamur|rasolu|soku|octu|kori|zrnu|ljusci|limenci)[a-z]{4,}|"
+                        r"\bporcij|\biznenad|\bza caj|\bindijsk|\bbrazilsk|\bnap\b|\bnapit|\bdesert|\bza ceste|"
+                        r"\bpanir|\bpohan|\bpecen|\bdinst|\bprzen|\bgotov|\bkinder\b|\bcok|\bploc|\btabl|"
+                        r"\bbolog|\bcarb|\bposipav|\bza guranje|\bocj|\brezanc|\brezan[ai]\b|\blimenk|\bknjig|\bzveck|\bigrac|"
+                        r"\brebric|\brebarc|\bkobas|\bslanin", re.ASCII)
+
+
+# Riječi koje smiju stajati ispred kratkog aliasa: „ZAČIN KUMIN 20 G", „Šafram Kumin cijeli", „Kotany Kumin".
+_PREFIKSI_KRATKE = {"zacin", "zac", "zacini", "bio", "eko", "kotanyi", "kotany", "safram", "safra", "nadalina",
+                    "derma", "podravka", "vegeta", "maestro", "hod", "natura", "ostmann", "aleva", "luxor", "spar",
+                    "despar", "k", "plus", "klc", "kbio", "s", "budget"}
+
+
+def _pocetak_bez_marke(n, marka="", alias=""):
+    """Gdje počinje prava riječ naziva: preskače kratice („N-", „TJ.", „SV."), „začin" i marku (iz cjenika
+    ili poznatu marku začina) — ali nikad samu riječ aliasa („VEGETA VREĆICA" je Vegeta)."""
+    rijeci_marke = {w[:5] for w in re.findall(r"[a-z]{3,}", marka or "")}
+    prva_aliasa = (alias.split() or [""])[0]
+    for m in re.finditer(r"[a-z]{3,}", n):
+        w = m.group(0)
+        if w != prva_aliasa and (w in _PREFIKSI_KRATKE or w[:5] in rijeci_marke):
+            continue
+        if re.search(r"\b(za|od)\W*$", n[:m.start()]):
+            return None     # „FANT ZA LAZANJE" je začin za lazanje, ne lazanje
+        return m.start()
+    return None
 
 
 def normaliziraj_za_uparivanje(tekst):
@@ -515,12 +581,22 @@ def upari(db, srv, lanci):
     parovi = preradjeni_parovi([r[:4] for r in aliasi]) if s_kategorijom else {}
     po_kategoriji = ista_kategorija([r[:4] for r in aliasi]) if s_kategorijom else {}
     tocni = {n: next(iter(k)) for n, k in po_normu.items() if len(k) == 1}
-    # Kandidati za frazu (kao u pomoćnici): ≥2 riječi, ili jedna riječ ≥6 znakova koja
-    # pripada točno jednom sastojku — inače „brašno" povuče sve brašnasto na jedan kod.
+    # Kandidati za frazu (kao u pomoćnici): ≥2 riječi, ili jedna riječ koja pripada točno jednom
+    # sastojku. Kratka jedna riječ (3–5 slova: „kumin", „hren", „grah", „sipa") smije samo kao PRVA
+    # riječ naziva („KUMIN MLJEVENI 15 g KOTANYI") — usred naziva je prečesto okus ili dio druge riječi.
     fraze = []
+    kratke = set()
     for norm, kod in tocni.items():
         rijeci = norm.split(" ")
-        if len(norm) < 4 or (len(rijeci) == 1 and len(norm) < 6):
+        if len(rijeci) == 1 and len(norm) < 6:
+            # samo glavni naziv sastojka („kumin", „grah", „hren"/ren), ne nadimak: „pita" nije Pita kruh,
+            # „tunj" nije Tuna svježa, „pile" nije Pile cijelo
+            glavni = kod.replace("_", " ")
+            if len(norm) < 3 or not (norm == glavni or (" " not in glavni and abs(len(norm) - len(glavni)) <= 1
+                                                        and (norm.endswith(glavni) or glavni.endswith(norm)))):
+                continue
+            kratke.add(norm)
+        elif len(norm) < 4:
             continue
         fraze.append((norm, kod, rijeci))
     fraze.sort(key=lambda f: (-len(f[0]), f[1]))  # najdulji (najspecifičniji) prvi
@@ -540,7 +616,8 @@ def upari(db, srv, lanci):
         m = json.loads(meta)
         naziv = m[1] or ""
         n = normaliziraj(naziv)
-        nazivi.append((lanac, k, n, normaliziraj_za_uparivanje(naziv), m[5] if len(m) > 5 else None))
+        nazivi.append((lanac, k, n, normaliziraj_za_uparivanje(naziv), m[5] if len(m) > 5 else None,
+                       normaliziraj(m[2] or "") if len(m) > 2 else ""))
         for r in set(re.findall(r"[a-z0-9]+", n)):
             indeks.setdefault(r, set()).add(len(nazivi) - 1)
 
@@ -579,13 +656,14 @@ def upari(db, srv, lanci):
         o = odbijeno(i, kod, norm)
         if o is None:
             k2 = po_masnoci(nazivi[i][2], kod, jedinica)
-            pogodak[i] = (k2, c, izvor, razlog if k2 == kod else f"{razlog} Postotak masti → {k2}.")
+            k2 = bez_glutena(nazivi[i][2], nazivi[i][5], k2, kategorija.get(k2), jedinica)
+            pogodak[i] = (k2, c, izvor, razlog if k2 == kod else f"{razlog} Posebna vrsta → {k2}.")
         elif o[1]:
             pogodak[i] = (o[1], max(c, POUZDANOST_FRAZE) if o[2] else c, izvor,
                           f"{razlog} Pripada drugom sastojku: {o[0]}.")
         return i in pogodak
 
-    for i, (_, _, _, nu, _) in enumerate(nazivi):
+    for i, (_, _, _, nu, *_) in enumerate(nazivi):
         if nu in tocni:
             stavi(i, tocni[nu], nu, POUZDANOST_ALIASA, "alias", f"Naziv je alias „{nu}\".")
     for norm, kod, rijeci in fraze:
@@ -605,10 +683,12 @@ def upari(db, srv, lanci):
             if prah_nije_sastojak(n, skup_rijeci):
                 continue  # bez pogotka — kraći alias („mlijeko u prahu") može ga još uhvatiti
             m = fraza.search(n)
+            if m and norm in kratke:
+                if _pocetak_bez_marke(n, nazivi[i][5], norm) != m.start() or _KRATKA_NE.search(n) or n[m.end():m.end() + 1] == ".":
+                    continue    # kratka riječ usred naziva ili gotovo jelo / drugi proizvod — bez pogotka
             if m:
-                if not je_okus(n, m.start(), skup_rijeci):
+                if not je_okus(n, m.start(), skup_rijeci, kategorija.get(kod)):
                     if len(rijeci) == 1:
-                        prva = re.search(r"[a-z]{3,}", n)
                         tudi = [r for r in re.findall(r"[a-z]+", n[m.end():])
                                 if jednorjecni.get(r, kod) != kod or r in KOZMETIKA_OKUS]
                         if tudi:
@@ -619,7 +699,7 @@ def upari(db, srv, lanci):
                             stavi(i, kod, norm, POUZDANOST_PREGLED, "fraza",
                                           f"„{norm}\" se mjeri u ml, a proizvod u gramima — provjeri.")
                             continue
-                        if prva is None or prva.start() != m.start():
+                        if _pocetak_bez_marke(n, nazivi[i][5], norm) != m.start():
                             stavi(i, kod, norm, POUZDANOST_PREGLED, "fraza",
                                           f"Riječ „{norm}\" nije na početku naziva — provjeri.")
                             continue
@@ -669,10 +749,15 @@ def main():
         upari(db, srv, [l for l in a.lanci.split(",") if l])
         return 0
     statusi = srv.zahtjev("status")["lanci"]
+    try:
+        grupiranje = ucitaj_grupiranje(db)
+    except Exception as e:   # bez grupiranja cijene ipak idu (kao prije), grupe se šalju sutra
+        grupiranje = None
+        ispis(f"grupiranje GREŠKA: {e}")
     ishodi = {}
     for lanac in lanci:
         try:
-            ishodi[lanac] = obradi_lanac(db, srv, lanac, a.datum, a.puni, koord, statusi)
+            ishodi[lanac] = obradi_lanac(db, srv, lanac, a.datum, a.puni, koord, statusi, grupiranje)
         except Exception as e:
             ishodi[lanac] = "greska"
             ispis(f"{lanac:18} GREŠKA: {e}")
