@@ -16,6 +16,10 @@ on:
         description: 'Samo ovi lanci (zarezom, npr. dm,studenac). Prazno = uobičajeno (svi, ili samo oni koji danas još fale).'
         required: false
         default: ''
+      ponovi_uparivanje:
+        description: 'Samo ponovno upari SVE proizvode sa sastojcima (nakon promjene pravila_uparivanja.py ili aliasa). Cjenici se tada ne povlače.'
+        type: boolean
+        default: false
 
 concurrency:
   group: cijene
@@ -98,8 +102,14 @@ jobs:
           fi
           free -m
 
+      # Ručno, kvačica „ponovi_uparivanje": briše automatska povezivanja na serveru (ručne odluke admina
+      # ostaju) i odmah šalje nova (~100 000, par minuta). Na dan bez dnevnog posla ne mijenja cijene.
+      - name: Ponovno uparivanje svih proizvoda
+        if: steps.sat.outputs.kreni == '1' && inputs.ponovi_uparivanje
+        run: python3 -I pomocnica/posalji_cijene.py --cilj live --samo-uparivanje --ponovi-uparivanje
+
       - name: Povuci cjenike i pošalji promjene na domiva.hr
-        if: steps.sat.outputs.kreni == '1'
+        if: steps.sat.outputs.kreni == '1' && !inputs.ponovi_uparivanje
         env:
           DOMIVA_CHAINS: ${{ inputs.lanci }}
         run: |
@@ -114,7 +124,7 @@ jobs:
       # cjenika NN 132/2026) i nitko nije primijetio. Iznimka: dm subotom i nedjeljom (vikend cjenik objavi u ponedjeljak).
       # Ranije jutarnje pokretanje ne pada (lanci smiju kasniti) — osim ako ne fali više od 3.
       - name: Jesu li stigli svi lanci?
-        if: steps.sat.outputs.kreni == '1' && !cancelled()
+        if: steps.sat.outputs.kreni == '1' && !cancelled() && !inputs.ponovi_uparivanje
         run: |
           python3 -I - pomocnica/stanje-live.sqlite <<'PY'
           import datetime as dt, os, sqlite3, sys

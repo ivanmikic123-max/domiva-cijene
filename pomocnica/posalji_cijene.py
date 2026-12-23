@@ -35,6 +35,8 @@ from decimal import Decimal, ROUND_HALF_UP
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pakiranje import pakiranje  # noqa: E402  (pakiranje u g / ml / kom, vidi pakiranje.py)
+from pravila_uparivanja import (odbij, srodni_sastojci, uzi_sastojak, preradjeni_parovi, preradjeni_za,  # noqa: E402
+                                 ista_kategorija, istovrsni_za, po_masnoci)  # noqa: E402  (kad alias ipak nije taj sastojak)
 
 OVDJE = os.path.dirname(os.path.abspath(__file__))
 ALATI = os.path.dirname(OVDJE)                       # ~/domiva/alati
@@ -498,12 +500,20 @@ def normaliziraj_za_uparivanje(tekst):
 
 def upari(db, srv, lanci):
     """Za proizvode koji još nisu poslani na uparivanje traži sastojak i šalje nova povezivanja."""
-    aliasi = srv.zahtjev("aliasi")["aliasi"]  # [[kod_sastojka, alias_norm, bazna_jedinica], ...]
+    # [[kod_sastojka, alias_norm, bazna_jedinica, kategorija_kod], ...] — kategoriju šalje noviji server
+    aliasi = srv.zahtjev("aliasi")["aliasi"]
     po_normu = {}
     jedinica = {}
-    for kod, norm, jed in aliasi:
+    kategorija = {}
+    for red in aliasi:
+        kod, norm, jed = red[0], red[1], red[2]
         po_normu.setdefault(norm, set()).add(kod)
         jedinica[kod] = jed
+        kategorija[kod] = red[3] if len(red) > 3 and red[3] else None
+    s_kategorijom = all(len(r) > 3 for r in aliasi)
+    srodni = srodni_sastojci([r[:4] for r in aliasi]) if s_kategorijom else {}
+    parovi = preradjeni_parovi([r[:4] for r in aliasi]) if s_kategorijom else {}
+    po_kategoriji = ista_kategorija([r[:4] for r in aliasi]) if s_kategorijom else {}
     tocni = {n: next(iter(k)) for n, k in po_normu.items() if len(k) == 1}
     # Kandidati za frazu (kao u pomoćnici): ≥2 riječi, ili jedna riječ ≥6 znakova koja
     # pripada točno jednom sastojku — inače „brašno" povuče sve brašnasto na jedan kod.
@@ -524,19 +534,60 @@ def upari(db, srv, lanci):
     if not redovi:
         ispis("uparivanje: nema novih proizvoda")
         return
-    nazivi = []      # (lanac, k, norm, norm_upar)
+    nazivi = []      # (lanac, k, norm, norm_upar, kategorija lanca)
     indeks = {}      # riječ → skup indeksa u `nazivi`
     for lanac, k, meta in redovi:
-        naziv = json.loads(meta)[1] or ""
+        m = json.loads(meta)
+        naziv = m[1] or ""
         n = normaliziraj(naziv)
-        nazivi.append((lanac, k, n, normaliziraj_za_uparivanje(naziv)))
+        nazivi.append((lanac, k, n, normaliziraj_za_uparivanje(naziv), m[5] if len(m) > 5 else None))
         for r in set(re.findall(r"[a-z0-9]+", n)):
             indeks.setdefault(r, set()).add(len(nazivi) - 1)
 
+    svi_aliasi = {}  # kod → svi aliasi sastojka u jednom tekstu: riječ bilo kojeg aliasa smije stajati u nazivu
+    for red in aliasi:
+        svi_aliasi[red[0]] = svi_aliasi.get(red[0], "") + " | " + red[1]
+
+    def odbijeno(i, kod, norm):
+        """None = proizvod jest taj sastojak; inače (razlog, kod sastojka kojem ipak pripada ili None,
+        je li to pouzdano). Pouzdano je kad naziv jasno kaže prerađeni oblik („7G KOTANYI PERŠIN")."""
+        n, kl = nazivi[i][2], nazivi[i][4]
+        svi = svi_aliasi.get(kod, norm)
+        r = odbij(n, svi, kategorija.get(kod), kl, kod)
+        z, pouzdano = None, False
+        if r:
+            # svježi sastojak u prerađenom obliku („RAJČICA PASIR", „PAPRIKA SLATKA MLJ.") → sastojak tog oblika
+            z = preradjeni_za(n, r, parovi.get(kod), kod, kl, jednorjecni)
+            pouzdano = z is not None
+            z = z or istovrsni_za(n, r, kod, kategorija.get(kod), po_kategoriji) \
+                or (uzi_sastojak(n, svi, srodni.get((kod, norm)))[1]   # „BRAŠNO KUKURUZN" → Kukuruzno brašno
+                    if r.startswith("drugi proizvod iste marke") else None)
+        else:
+            r, z = uzi_sastojak(n, svi, srodni.get((kod, norm)))
+            if not r:
+                return None
+        if z and (odbij(n, svi_aliasi.get(z, ""), kategorija.get(z), kl, z)
+                  or (jedinica.get(z) == "ml" and _TEZINA.search(n) and not _TEKUCE.search(n))):
+            z, pouzdano = None, False   # „220G DORINA ČOK EXTRA MLIJEKO" nije Čokoladno mlijeko
+        return r, z, pouzdano
+
     pogodak = {}     # indeks → (kod, pouzdanost, izvor, razlog)
-    for i, (_, _, _, nu) in enumerate(nazivi):
+
+    def stavi(i, kod, norm, c, izvor, razlog):
+        """Pogodak nakon pravila_uparivanja.py: odbijen ostaje slobodan (kraći alias drugog sastojka
+        ga još može uhvatiti), a proizvod užeg srodnog sastojka ide tom sastojku. True = postavljen."""
+        o = odbijeno(i, kod, norm)
+        if o is None:
+            k2 = po_masnoci(nazivi[i][2], kod, jedinica)
+            pogodak[i] = (k2, c, izvor, razlog if k2 == kod else f"{razlog} Postotak masti → {k2}.")
+        elif o[1]:
+            pogodak[i] = (o[1], max(c, POUZDANOST_FRAZE) if o[2] else c, izvor,
+                          f"{razlog} Pripada drugom sastojku: {o[0]}.")
+        return i in pogodak
+
+    for i, (_, _, _, nu, _) in enumerate(nazivi):
         if nu in tocni:
-            pogodak[i] = (tocni[nu], POUZDANOST_ALIASA, "alias", f"Naziv je alias „{nu}\".")
+            stavi(i, tocni[nu], nu, POUZDANOST_ALIASA, "alias", f"Naziv je alias „{nu}\".")
     for norm, kod, rijeci in fraze:
         kandidati = set.intersection(*[indeks.get(r, set()) for r in rijeci]) if rijeci else set()
         if not kandidati:
@@ -561,22 +612,22 @@ def upari(db, srv, lanci):
                         tudi = [r for r in re.findall(r"[a-z]+", n[m.end():])
                                 if jednorjecni.get(r, kod) != kod or r in KOZMETIKA_OKUS]
                         if tudi:
-                            pogodak[i] = (kod, POUZDANOST_PREGLED, "fraza",
+                            stavi(i, kod, norm, POUZDANOST_PREGLED, "fraza",
                                           f"Uz „{norm}\" stoji i „{tudi[0]}\" — možda je okus.")
                             continue
                         if jedinica.get(kod) == "ml" and _TEZINA.search(n):
-                            pogodak[i] = (kod, POUZDANOST_PREGLED, "fraza",
+                            stavi(i, kod, norm, POUZDANOST_PREGLED, "fraza",
                                           f"„{norm}\" se mjeri u ml, a proizvod u gramima — provjeri.")
                             continue
                         if prva is None or prva.start() != m.start():
-                            pogodak[i] = (kod, POUZDANOST_PREGLED, "fraza",
+                            stavi(i, kod, norm, POUZDANOST_PREGLED, "fraza",
                                           f"Riječ „{norm}\" nije na početku naziva — provjeri.")
                             continue
-                    pogodak[i] = (kod, POUZDANOST_FRAZE, "fraza", f"Naziv sadrži frazu „{norm}\".")
+                    stavi(i, kod, norm, POUZDANOST_FRAZE, "fraza", f"Naziv sadrži frazu „{norm}\".")
             elif sve_rijeci:
                 prva = min(n.find(r) for r in rijeci)
                 if not je_okus(n, prva, skup_rijeci):
-                    pogodak[i] = (kod, POUZDANOST_FRAZE, "rijeci", f"Naziv sadrži sve riječi „{norm}\".")
+                    stavi(i, kod, norm, POUZDANOST_FRAZE, "rijeci", f"Naziv sadrži sve riječi „{norm}\".")
 
     ops = [{"l": nazivi[i][0], "k": nazivi[i][1], "s": kod, "c": c, "i": izvor, "r": razlog}
            for i, (kod, c, izvor, razlog) in pogodak.items()]
@@ -588,7 +639,7 @@ def upari(db, srv, lanci):
     # Sve pregledane proizvode bilježimo — i one bez pogotka; novi alias iz admina
     # ponovno otvara pregled (vidi --ponovi-uparivanje).
     db.execute("BEGIN")
-    db.executemany("INSERT OR IGNORE INTO mapirano VALUES (?,?)", [(l, k) for l, k, _, _ in nazivi])
+    db.executemany("INSERT OR IGNORE INTO mapirano VALUES (?,?)", [(l, k) for l, k, *_ in nazivi])
     db.execute("COMMIT")
     ispis(f"uparivanje: pregledano {len(nazivi)} proizvoda, pogodaka {len(ops)}, novih na serveru {novih}")
 

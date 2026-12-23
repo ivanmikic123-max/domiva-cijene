@@ -1,0 +1,454 @@
+"""
+Pravila koja ODBIJAJU (ili preusmjeravaju) povezivanje proizvoda sa sastojkom — dodatak uparivanju
+u posalji_cijene.py.
+
+Uparivanje nađe sastojak po aliasu („jabuka" u „JABUKA NEKTAR 1 L"); ova pravila kažu kad to ipak
+nije taj sastojak. Bolje proizvod bez sastojka nego krivi proizvod na popisu za kupnju: popis bira
+najmanji ukupni iznos, pa mali krivi proizvod (85 g krumpirovih štapića, 0,2 l gaziranog vina,
+čaša za vino) lako pobijedi pravi.
+
+Naziv proizvoda dolazi normaliziran (normaliziraj(): bez dijakritika, mala slova). „alias" su SVI
+aliasi sastojka spojeni u jedan tekst: riječ bilo kojeg od njih nikad nije razlog za odbijanje
+(„čaše" smiju u „Papirnate čaše", „rakija" u „TRAVARICA RAKIJA" za sastojak Rakija).
+Provjera na stvarnim nazivima: test_pravila_uparivanja.py.
+"""
+import re
+
+# Kategorije sastojaka (pom_kategorije.kod)
+NEPREHRANA = {"folije-vrecice", "kupaonica-wc", "ljubimci", "osobna-higijena", "papirnata-galanterija", "podovi",
+              "pranje-rublja", "pranje-sudja", "spuzve-krpe", "staklo-povrsine", "univerzalna-sredstva", "kucanstvo"}
+SVJEZE = {"povrce", "voce", "voce-povrce", "svjeze-zacinsko-bilje"}
+MESO = {"junetina", "piletina-puretina", "svinjetina", "meso-riba"}
+RIBA = {"riba-plodovi-mora"}
+
+
+def _r(*dijelovi):
+    return re.compile("|".join(dijelovi))
+
+
+# --- 1. Proizvod nije hrana (za sastojke koji jesu hrana) -------------------------------------
+# „ČAŠA ZA BIJELO VINO", „PALETTE … TAMNA ČOKOLADA", „SJEME GARDEN PAPRIKA", „BRAŠNO KRMNO".
+_NEHRANA_NAZIV = _r(
+    r"\bcas[aei] za\b", r"\bset cas", r"\bcas[aei] na stalku", r"\bposipac za\b", r"^\W*posipac\b",
+    r"\bkalup[a-z]* za\b", r"\bboj[ae] za kosu", r"\bpalette\b", r"\bgnojiv", r"\bvrelko\b",
+    r"^\W*sjeme\b", r"\bsjemenje", r"\bkrmn",
+    r"\bza (pse|psa|pas|psi|macke|mace|macka|mac|ptice|ribice|ljubimce|zivotinje|glodavce|kunice|perad|zamorc[a-z]*)\b",
+    r"\bpseca\b", r"\bpasja\b", r"\bmacja\b", r"\bmacje\b",
+    r"\bigrack", r"\bsvijec", r"\bdekor\b", r"\bdekorativ", r"\bdekoracij", r"\bukrasn", r"\bfigur", r"\bmagnet",
+    r"\bprivjes", r"^\W*salic[ae]\b", r"\bsalic[ae] za\b", r"\btanjur", r"\bposude\b", r"\bposud[a-z]* za\b",
+    r"\bzdjel", r"\btava\b", r"\blonac\b", r"\bnoz\b", r"\bdask[ae]\b", r"\bcjedil", r"\bkutij[a-z]* za\b",
+    r"\bdrzac", r"\botvarac", r"\bsampon", r"\bsoap\b", r"\btek\W*sap\b", r"\bgel za tus", r"\btus gel", r"\bsapun",
+    r"\bkrema za\b", r"\blosion", r"\bbalzam za", r"\bdezodor", r"\bparfem", r"\bosvjeziv", r"\bmirisn",
+    r"\bomeksiv", r"\bdeterdz", r"\bmaramic", r"\bulosci", r"\bpelen", r"\btoaletn", r"\bza perilic", r"\bosvj\b",
+    r"\bkozmet", r"\bkupka\b",
+    r"\bpjena za\b", r"\bregenerator", r"\bza perilicu", r"\bza rublje", r"\bza sude\b", r"\bza pod\b",
+    r"\bpijesak", r"\bpribor\b", r"\bsprej za\b", r"\bboja za\b", r"\bpoklon vrec", r"\bpoklon kutij",
+    r"\bvrecic[ae] za\b", r"\bpodmetac", r"\bstalak", r"\bmlinac za\b", r"\bmjesalic", r"\bmadrac", r"\bumjetn",
+    r"\bprotiv moljac",
+)
+# Mjere predmeta („14x5 cm") — ali „TORTILLA 8X20cm 320 g" je hrana (8 komada promjera 20 cm).
+_MJERE = re.compile(r"\b\d+\s*x\s*\d+\s*cm\b")
+_TEZINA = re.compile(r"\d\s*(g|gr|kg|ml|l|dl|cl)\b")
+# Kategorija lanca koja kaže da proizvod nije hrana (Ribola, Studenac, Tommy, Stridon… je imaju).
+_NEHRANA_KATEGORIJA = _r(
+    r"sjeme\b", r"sjemena\b", r"sjemenar", r"sjemensk", r"za sjetvu", r"sadnic", r"boj[ae] za kosu", r"kozmet",
+    r"neprehran", r"igrack", r"posud", r"\bcas[ae]\b", r"oprem[ae]",
+    r"pomagal", r"hrana za", r"zivotinj", r"ljubim", r"gnojiv", r"kucansk", r"za kucanstvo", r"galanter",
+    r"dekor", r"cvijec", r"svijec", r"tekstil", r"higijen", r"deterd", r"ciscen", r"papirnat", r"tanjur",
+    r"staklen", r"garnitur", r"\balat", r"\bvrt", r"bastens", r"njega", r"\bkosa\b", r"parfem", r"pribor",
+)
+
+# --- 2. Vrsta proizvoda koja nije sastojak, BILO GDJE u nazivu ---------------------------------
+# „JABUKA NEKTAR", „KRUMPIR ŠTAPIĆI", „RAJČICA UMAK", „BANANA ČOKOLADNA", „MASLAC OD KIKIRIKIJA".
+# Riječi vrste ispred aliasa već odbija je_okus() u posalji_cijene.py; ovdje i iza njega.
+_VRSTA = _r(
+    r"\bnekta", r"\bsok\b", r"\bsokovi\b", r"\bnapit", r"\bsirup", r"\blimunad", r"\bsmoothie",
+    r"\bgazira", r"\bpjenus", r"\bspritz",
+    r"\bjastucic", r"\brolls?\b", r"\bledolett", r"\bmjesav", r"^\W*brasno\b", r"\bpunil", r"\bsmjes[ai]\b",
+    r"\bmjes\b", r"\bsnack", r"\bpouch\b", r"\bfrutabel", r"\bmarinad", r"\bmargarin", r"\bmarg\b", r"\bmargo\b",
+    r"\bstapic", r"\bcips\b", r"\bchips\b", r"\bflips\b", r"\bsmoki\b", r"\bkokic", r"\bkreker", r"\bgrick",
+    r"\bumak", r"\bnamaz", r"\bpreljev", r"\bpastet", r"\bpesto\b", r"\bkecap", r"\bmajonez",
+    r"\bkolac\b", r"\bkolaci\b", r"\bkolacic", r"\btorta\b", r"\bkeks", r"\bvafl", r"\bvafel", r"\bkroas",
+    r"\bkrafn", r"\bnapolitank", r"\bmuffin", r"\bbiskvit", r"\bstrudl", r"\bsavijac",
+    r"\bbombon", r"\bbomb\b", r"\blizal", r"\bzvak", r"^\W*zv\b", r"\bkaramel", r"\bcokoladn", r"\bu cokoladi",
+    r"\bcokol\b", r"\bcok\b", r"\bpraline", r"\bdesert", r"\bpuding", r"\bsladoled", r"\bkrem sir", r"\bkrem\b",
+    r"\bkrema\b", r"\bkremom\b", r"\bjogurt", r"\bjogur\b", r"\bkefir", r"\bmusli", r"\bzitaric", r"\bzitne",
+    r"\bpahulj", r"\bkasa\b", r"\bkasica",
+    r"\bdzem", r"\bmarmelad", r"\bpekmez", r"\bkompot", r"\bkandir",
+    r"\bjuha\b", r"\bjuhe\b", r"\bjuhu\b", r"\btemeljac", r"\bpire\b", r"\bsalata\b", r"\bburek", r"\bpita\b",
+    r"\bpizza", r"\bgotov", r"\bjelo\b",
+    r"\bpeanut butter", r"\bmaslac od\b", r"\bresetk", r"\brestk",
+)
+# Uz koje sastojke koja riječ vrste NIJE drugi proizvod (krafna s marmeladom je krafna,
+# kompot od ananasa je ananas u konzervi, juha „krem od vrganja" je juha iz vrećice…).
+_SLATKO = (r"cokol|cok|cokoladn|u cokoladi|krem|krema|kremom|vafl|vafel|karamel|preljev|praline|keks|biskvit|desert|"
+           r"bombon|bomb|jogur|zitaric|zitne")
+_DOPUSTENO_PO_KATEGORIJI = {
+    "keksi": _SLATKO,
+    "cokolada-bomboni": _SLATKO,
+    "sladoled": _SLATKO + r"|torta",
+    "peciva": _SLATKO + r"|marmelad|dzem|pekmez|namaz",
+    "kruh": r"zitaric|zitne",
+    "sokovi": r"nekta|sok|sokovi|napit|gazira|limunad|smoothie|spritz",
+    "voda": r"gazira|sok|limunad",
+    "konzervirano": r"kompot|sirup|salata|pizza|snack",
+    "umaci-dodaci": r"krem|krema|zitaric|pizza|majonez|kecap|umak",
+    "kava-caj": r"krem|krema",
+    "alkoholna-pica": r"gazira|pjenus|spritz",
+    "maslac-margarin": r"margarin|marg|margo|jogurt",
+    "povrce": r"snack", "voce": r"snack", "voce-povrce": r"snack",
+    "brasna-i-smjese": r"mjesav|brasno|smjes|mjes|krem|krema|puding|kolac|kolaci|kolacic|torta|krafn|keks|biskvit|pizza|kruh",
+}
+_DOPUSTENO_PO_KATEGORIJI = {k: re.compile(r"^(" + v + r")") for k, v in _DOPUSTENO_PO_KATEGORIJI.items()}
+# U ovim kategorijama dopuštena riječ smije stajati samo IZA aliasa („ČOKOLADA S KEKSOM" je čokolada,
+# „KEKS … TAMNA ČOKOLADA" i „PRALINE TAMNA ČOKOLADA" nisu).
+SAMO_IZA_ALIASA = {"cokolada-bomboni"}
+# Kategorije u kojima je okus sama bit proizvoda: grickalice, hrana za bebe → pravilo 2 ne vrijedi.
+BEZ_PRAVILA_VRSTE = {"slane-grickalice", "hrana-za-bebe"}
+# Oblici u kojima riječ vrste ne znači drugi proizvod.
+_VRSTA_IZUZECI = _r(r"\bmoj kolacic\b", r"\bla bomba\b", r"\bbez arom", r"\bprirodn[a-z]* arom")
+
+# Začinjeno / s aromom: drugi proizvod, osim kad je sastojak i sam začin, piće, grickalica…
+_ZACINJENO = _r(r"\bzacinj", r"\bzacinsk", r"\bzacinim", r"\bzacinom", r"\bzacin\b", r"\barom")
+BEZ_PRAVILA_ZACINA = {"zacini", "svjeze-zacinsko-bilje", "kava-caj", "alkoholna-pica", "slane-grickalice",
+                      "sokovi", "voda", "hrana-za-bebe", "umaci-dodaci"}
+
+# Riječi koje za pojedini sastojak znače drugi proizvod iste marke („PAPRIKA SLATKA VEGETA MAESTRO"
+# je mljevena paprika, „VEGETA GRILL MARINADA" je marinada, ni jedno nije Vegeta).
+_ISKLJUCENJA = {
+    "vegeta": re.compile(r"\b(maestro|maes|marinad|mirodij|usitnj|stakl|posipac|pasta|persin|cesnjak|bosilj|"
+                         r"mazuran|origano|timijan|ruzmarin|lovor|kopar|paprika|papar|kurkum|djumbir|dumbir)"),
+    # glatko brašno u receptu je bijelo pšenično (T-400…T-700, tip 0/00, manitoba, za pizzu);
+    # crno, graham, pirovo, bezglutensko, bademovo… je drugo brašno
+    "brasno_glatko": re.compile(
+        r"\b(crn[aoi]?|graham|integ[a-z]*|intg|int|pir|pirov[a-z]*|spelt[a-z]*|jecm[a-z]*|zob[a-z]*|razen[a-z]*|"
+        r"heljd[a-z]*|kuk|kukur[a-z]*|riz[a-z]*|slanut[a-z]*|lecin[a-z]*|soj[a-z]*|badem[a-z]*|ljesnj[a-z]*|"
+        r"kokos[a-z]*|ora[hs][a-z]*|pistac[a-z]*|kesten[a-z]*|buc[a-z]*|konoplj[a-z]*|lan|lanen[a-z]*|chia|"
+        r"tapiok[a-z]*|krumpir[a-z]*|banan[a-z]*|rogac[a-z]*|amarant[a-z]*|kvinoj[a-z]*|quinoa|proso|prosen[a-z]*|"
+        r"teff|bez gl[a-z]*|bezglut[a-z]*|b\.g|gluten[a-z]*|mix|schar|schaer|durum|semol[a-z]*|smjes[a-z]*|"
+        r"mjes[a-z]*|punozrn[a-z]*|pun\.? ?zrn[a-z]*|krusn[a-z]*|tamn[a-z]*|polubijel[a-z]*|"
+        r"t\W*(?:8|9)\d\d|t\W*1\d\d\d|tip\W*1\d\d\d|1100|1600|850)\b"),
+    "maslac": re.compile(r"\b(pistac[a-z]*|kikirik[a-z]*|badem[a-z]*|ljesnj[a-z]*|lesnj[a-z]*|indijsk[a-z]*|ora[hs][a-z]*|"
+                         r"kakao|shea|karite|kokos[a-z]*|sezam[a-z]*|tahini|peanut|baklav[a-z]*|kesten[a-z]*)\b"),
+    "papirnate_maramice": re.compile(r"\b(vl|vlazn[a-z]*|mokr[a-z]*|baby|bebe|intim[a-z]*|kamilic[a-z]*)\b"),
+}
+
+# --- 3. Svježe voće, povrće i bilje: prerađeni oblik ------------------------------------------
+# „PAPRIKA ZAČIN 100 G", „ČEŠNJAK GRANULAT", „RAJČICA KONCENTRAT", „PAPRIKA FILET", „BANANA CHIPS".
+_PRERADJENO = _r(
+    r"\bgranul", r"\bgran\b", r"\bmljev", r"\bmlj\b", r"\bprah", r"\bsusen", r"\bsus\b", r"\bosusen", r"\bpolusus",
+    r"\bdehidr", r"\bliofil", r"\bkoncentr", r"\bkonc\b", r"\bkonce\b", r"\bpelat", r"\bpasir", r"\bpas\b",
+    r"\bsjeckan", r"\bpulp", r"\bfilet", r"\bfil\b", r"\bpecen", r"\bpunjen", r"\bpunj\b", r"\bsmrz", r"\bzamrz",
+    r"\bkisel", r"\bukiselj", r"\bsalamur", r"\bajvar\b", r"\bkonzerv", r"\blimenk", r"\bu ulju\b", r"\bsteriliz",
+    r"\bekstrakt", r"\bcaj\b", r"\bokus", r"\bocat\b", r"\bpahulj", r"\bmrvic", r"\bbrasno\b", r"\bsjemenk",
+    r"\bkotany", r"\bnadalin", r"\baleva\b", r"\bsafram", r"\bmaestro\b", r"\bmistraz", r"\bderma\b", r"\bluxor\b",
+    r"\bbosko\b", r"\bvegeta\b", r"\bsjeme", r"\bsj\b",
+)
+# Voće koje se ionako prodaje suho ili mljeveno (orašasti plodovi, sjemenke, suho voće):
+# za njih ne vrijedi pravilo 3, nego samo „slano / dimljeno / brašno" (pečeni lješnjak je za kolač).
+_SUHO_VOCE = re.compile(r"\b(badem|orah|orasi|oras|ljesnj|kikirik|indijsk|pistac|sjemenk|chia|lan\b|lanen|datul|"
+                        r"grozdic|suh[aeiou]\b|brusnic|kesten|kokos|pinjol|makadam|goji|sezam|mak\b)")
+_SUHO_PRERADJENO = _r(r"\bslan", r"\bdimlj", r"\bbrasn", r"\bmaslac\b", r"\bkrem", r"\bnamaz", r"\bpeanut butter")
+# Svježi sastojak u obliku začina („PAPRIKA SLATKA MLJ.", „7G KOTANYI PERŠIN") ide sastojku začina
+# samo ako naziv to kaže, i ne ako je drugi prerađeni oblik (pečena paprika, kiseli đumbir, sjeme).
+_OBLIK_ZACINA = _r(r"\bmljev", r"\bmlj\b", r"\bgranul", r"\bgran\b", r"\bprah", r"\bsusen", r"\bsus\b",
+                   r"\bsuh", r"\blistic", r"\busitnj", r"\bus\b", r"\bzacin", r"\bzac\b", r"\bkotany",
+                   r"\bnadalin", r"\bsafram", r"\bmaestro", r"\baleva\b", r"\bkucin", r"\bostmann",
+                   r"\bmirodij", r"\bposipac", r"\bvegeta\b", r"\bmaes\b", r"\bbocic", r"\bvrecic", r"\bvrec\b",
+                   r"\bdehidr", r"\bflips", r"\bpahuljic")
+_NIJE_ZACIN = _r(r"\bpecen", r"\bpunj", r"\bkisel", r"\bukiselj", r"\bsalamur", r"\bsjeckan", r"\bsjem",
+                 r"\bpelat", r"\bfilet", r"\bajvar", r"\bkonzerv", r"\bu ulju", r"\bpast[ae]\b", r"\bpire",
+                 r"\bsmrz", r"\bzamrz", r"\bcaj\b", r"\bkoncentr", r"\bpulp", r"\bpasir", r"\bmarinad")
+
+# --- 4. Svježe meso i riba: suhomesnato, gotovo, prerađeno -------------------------------------
+_MESO_PRERADJENO = _r(
+    r"\bdimlj", r"\bdim\b", r"\bsusen", r"\bsuh[aiou]?\b", r"\bkuhan", r"\bpecen", r"\bgotov", r"\bpohan",
+    r"\bpanir", r"\bsunk", r"\bsalam", r"\bkobas", r"\bpastet", r"\bhrenov", r"\bkonzerv", r"\bu ulju\b",
+    r"\bumak", r"\bjuh", r"\btemeljac", r"\bsarma", r"\bjelo\b", r"\bsalat", r"\bprsut", r"\bkulen", r"\bcvarc",
+    r"\bmortadel", r"\bdelikates", r"\bnarezak", r"\bu ovitku", r"\bbudzol", r"\bnaresk", r"\bburek", r"\bpita\b",
+    r"\bpizza", r"\bcevap", r"\bpljeskav",
+)
+_MESO_IZUZECI = _r(r"\bsuh[aiou]? odlez", r"\bsuh[aiou]? odle\b")   # „RAMSTEK SUHO ODLEŽANI" je svjež
+_RIBA_PRERADJENO = _r(
+    r"\bpohan", r"\bpanir", r"\bpastet", r"\bnamaz", r"\bsalat", r"\bumak", r"\bjuh", r"\btemeljac", r"\bgotov",
+    r"\bjelo\b", r"\bkrem", r"\bburek", r"\bpizza", r"\bstapic", r"\bu brasnu\b",
+)
+
+# --- 5. Općeniti alias, a naziv ima riječ užeg srodnog sastojka -------------------------------
+# „brašno" je Brašno glatko, ali „BRAŠNO KUKURUZN 1 kg" pripada sastojku Kukuruzno brašno.
+NE_KVALIFIKATORI = {"svjez", "svjeza", "svjezi", "svjeze", "svjezu", "obicno", "obicni", "obicna", "prirodno",
+                    "domace", "domaci", "domaca", "kosti", "narezani", "mladi"}
+_STOP = {"bez", "pak", "kom", "mix", "sir", "gel", "set", "vel", "bio", "eko", "pet", "the", "and", "kg", "ml", "za", "sa",
+         "od", "na", "pur"}
+
+
+def srodni_sastojci(aliasi4):
+    """{(kod, alias): [(kod_užeg, alias_užeg, riječi koje ga razlikuju), …]} za aliase iste kategorije
+    kojima je alias podskup („brasno" ⊂ „kukuruzno brasno"). aliasi4 = [[kod, alias, jed, kat], …]."""
+    po_kodu, kat = {}, {}
+    for kod, al, _j, k in aliasi4:
+        po_kodu.setdefault(kod, set()).add(al)
+        kat[kod] = k
+    svoje = {kod: {w for a in als for w in a.split()} for kod, als in po_kodu.items()}
+    po_kat = {}
+    for kod, al, _j, _k in aliasi4:
+        po_kat.setdefault(kat[kod], []).append((kod, al, set(al.split())))
+    out = {}
+    for kod, al, _j, _k in aliasi4:
+        if not kat.get(kod):
+            continue
+        r = set(al.split())
+        lista = []
+        for kod2, al2, r2 in po_kat.get(kat[kod], []):
+            if kod2 != kod and r < r2:
+                q = {w for w in r2 - r if len(w) >= 4} - svoje[kod] - NE_KVALIFIKATORI
+                if q:
+                    lista.append((kod2, al2, q))
+        if lista:
+            out[(kod, al)] = lista
+    return out
+
+
+def _slicna(t, w):
+    """Riječ naziva t odgovara riječi w (i skraćeno: „kukuruzn", „int." za integralno, „ost" za oštro)."""
+    if t == w:
+        return True
+    if len(t) < 3 or t in _STOP or t.isdigit() or len(w) <= 4:
+        return False
+    k = min(len(t), len(w), 5)
+    return t[:k] == w[:k]
+
+
+def uzi_sastojak(naziv, alias, srodni):
+    """(razlog, kod_užeg ili None) ako naziv ima riječ užeg srodnog sastojka; kod_užeg kad su u nazivu
+    sve riječi njegova aliasa (pa proizvod ide njemu), inače None (proizvod ostaje bez sastojka)."""
+    if not srodni:
+        return None, None
+    rijeci = [t for t in re.findall(r"[a-z]+", naziv) if t not in alias.split()]
+    svi = re.findall(r"[a-z]+", naziv)
+    for kod2, al2, q in srodni:
+        w = next((w for w in q for t in rijeci if _slicna(t, w)), None)
+        if w is None:
+            continue
+        cijeli = all(any(_slicna(t, w2) for t in svi) for w2 in al2.split() if len(w2) >= 3)
+        return f"pripada užem sastojku („{w}\")", (kod2 if cijeli else None)
+    return None, None
+
+
+def _pocetak_aliasa(naziv, alias):
+    """Gdje u nazivu počinje prva riječ (≥4 slova) nekog aliasa sastojka; len(naziv) ako nijedna."""
+    poz = [m.start() for w in {w for w in re.findall(r"[a-z]+", alias) if len(w) >= 4}
+           for m in [re.search(r"(?<![a-z])" + re.escape(w[:6]), naziv)] if m]
+    return min(poz) if poz else len(naziv)
+
+
+def _izvan_aliasa(regex, naziv, alias, namjena_smije=False, dopusteno=None, dopusteno_od=0):
+    """Prvi pogodak regexa u nazivu koji nije i u aliasu (riječ aliasa nije razlog za odbijanje).
+    namjena_smije: riječ iza „za" je namjena, ne vrsta („KRUMPIR ZA PEČENJE", „SMJESA ZA PALAČINKE/VAFLE").
+    dopusteno: regex riječi koje za ovaj sastojak nisu razlog."""
+    for m in regex.finditer(naziv):
+        rijec = m.group(0).strip()
+        if not rijec or re.search(r"(?<![a-z])" + re.escape(rijec), alias):
+            continue
+        if dopusteno is not None and m.start() >= dopusteno_od and dopusteno.match(rijec.lstrip("^").strip()):
+            continue
+        if namjena_smije and re.search(r"\bza\s+(?:[\w./,-]+\s*)?$", naziv[:m.start()]):
+            continue
+        return rijec
+    return None
+
+
+def preradjeni_parovi(aliasi4):
+    """{kod svježeg sastojka: [(kod, kategorija, [riječi aliasa], …)]}: sastojci drugih kategorija čiji alias
+    nosi riječ svježeg („rajcica" → Pasirana rajčica, Koncentrat rajčice, Rajčica u kockama…; „paprika" →
+    Crvena paprika mljevena, Kisele paprike). Uz svaki samo aliasi koji tu riječ nose."""
+    po_kodu, kat = {}, {}
+    for kod, al, _j, k in aliasi4:
+        po_kodu.setdefault(kod, set()).add(al)
+        kat[kod] = k
+    out = {}
+    for kod, als in po_kodu.items():
+        if kat[kod] not in SVJEZE:
+            continue
+        glave = {a for a in als if " " not in a and len(a) >= 4}
+        lista = []
+        for kod2, als2 in po_kodu.items():
+            if kat[kod2] in SVJEZE or kat[kod2] in NEPREHRANA or not kat[kod2]:
+                continue
+            nose = [a.split() for a in sorted(als2) if any(_slicna(w, g) for w in a.split() for g in glave)]
+            if nose:
+                lista.append((kod2, kat[kod2], nose))
+        if lista:
+            out[kod] = (glave, lista)
+    return out
+
+
+def ista_kategorija(aliasi4):
+    """{kategorija: [(kod, riječi aliasa), …]} za istovrsni_za()."""
+    out = {}
+    for kod, al, _j, k in aliasi4:
+        if k:
+            out.setdefault(k, []).append((kod, al.split()))
+    return out
+
+
+def istovrsni_za(naziv, razlog, kod, kat, po_kategoriji):
+    """Pravilo 2 odbilo je proizvod zbog riječi vrste („SIR SVJEŽI KREM" nije Svježi sir zbog „krem"):
+    sastojak iste kategorije čiji alias nosi tu riječ, a sve su mu riječi u nazivu (Krem sir), ili None."""
+    m = re.match(r"druga vrsta proizvoda \(„(.+?)\"\)", razlog or "")
+    if not m or not kat:
+        return None
+    rijec = m.group(1).strip("^\\W* ")
+    rijeci = re.findall(r"[a-z]+", naziv)
+    najbolji, duljina = None, 0
+    for kod2, al in po_kategoriji.get(kat, []):
+        if kod2 == kod or len(al) < 2 or not any(w.startswith(rijec[:5]) for w in al):
+            continue
+        if all(any(_slicna(t, w) for t in rijeci) for w in al if len(w) >= 3) and len(al) > duljina:
+            najbolji, duljina = kod2, len(al)
+    return najbolji
+
+
+# Oblik u nazivu koji sastojak-kandidat mora imati u aliasu: sušeni ananas nije Ananas iz konzerve.
+_OBLICI_NAZIVA = [("sus", re.compile(r"\b(sus|osus|polusus)")), ("smrz", re.compile(r"\b(smrz|zamrz)")),
+                  ("pecen", re.compile(r"\bpecen")), ("dimlj", re.compile(r"\bdimlj"))]
+# Sastojak-kandidat samo uz ovu riječ u nazivu (dimljena paprika nije Ljuta paprika).
+_TRAZI = {"ljuta_paprika": re.compile(r"\b(ljut|lj\b|chil|cili|cayen|pikant|hot\b|feferon)"),
+          "cili_pahuljice": re.compile(r"\bpahulj")}
+
+
+def _slicna_oblik(t, w):
+    """Kao _slicna, uz „sjeckana" = „u kockama"."""
+    return _slicna(t, w) or (t.startswith("sjeck") and w.startswith("kock")) \
+        or (t.startswith(("konzerv", "limenk", "staklenk", "zimnic", "ukiseljen")) and w.startswith(("kisel", "konzerv"))) \
+        or (t.startswith(("briket", "smrz", "zamrz", "duboko")) and w.startswith("smrz"))
+
+
+def preradjeni_za(naziv, razlog, parovi, kod_svjezeg="", kat_lanca=None, tudje=None):
+    """Za svježi sastojak koji je pravilo 2 ili 3 odbacilo: sastojak prerađenog oblika kojem proizvod
+    pripada („RAJČICA PASIR 400 g" → Pasirana rajčica, „7G KOTANYI PERŠIN" → Peršin sušeni), ili None.
+    Naziv mora reći oblik (riječ aliasa osim same namirnice, a za začine oznaku začina); kategorija lanca
+    („Smrznuto povrće") vrijedi samo kad u nazivu nema riječi drugog sastojka (tudje: jednorječni aliasi
+    ostalih sastojaka, riječ → kod) — „LEDOLETTA SIR ŠPINAT" je pecivo, ne smrznuti špinat."""
+    if not parovi or not razlog or not razlog.startswith(("prerađeno, a sastojak", "druga vrsta", "kategorija lanca")):
+        return None
+    glave, lista = parovi
+    kl = (kat_lanca or "").lower().translate(str.maketrans("čćšžđ", "ccszd"))
+    u_nazivu = re.findall(r"[a-z]+", naziv)
+    rijeci = u_nazivu + (re.findall(r"[a-z]+", kl) if not any((tudje or {}).get(t, kod_svjezeg) != kod_svjezeg for t in u_nazivu) else [])
+    glava = kod_svjezeg.split("_")[0]
+    zacin_moze = (_OBLIK_ZACINA.search(naziv) or "zacin" in kl) and not _NIJE_ZACIN.search(naziv)
+
+    def udio(rij):
+        rij = [w for w in rij if len(w) >= 3]
+        return sum(1 for w in rij if any(_slicna_oblik(t, w) for t in rijeci)) / len(rij) if rij else 0.0
+
+    najbolji, ocjena = None, None
+    vrsta = re.match(r"druga vrsta proizvoda \(„(.+?)\"\)", razlog)
+    vrsta = vrsta.group(1).strip("^\\W* ")[:4] if vrsta else None
+    for kod, kat, als in lista:
+        if kod in _TRAZI and not _TRAZI[kod].search(naziv):
+            continue
+        sve = {w for a in als for w in a}
+        if any(rx.search(naziv) and not any(w.startswith(o) for w in sve) for o, rx in _OBLICI_NAZIVA):
+            continue
+        # i obrnuto: oblik koji nose svi aliasi kandidata mora reći naziv ili kategorija lanca
+        # („PIRE KRUMPIR GRANULE" nije Pire krumpir smrznuti)
+        if any(all(any(w.startswith(o) for w in a) for a in als) and not rx.search(naziv + " " + kl)
+               for o, rx in _OBLICI_NAZIVA):
+            continue
+        if kat == "zacini":
+            if not zacin_moze:
+                continue
+        else:
+            oblik = [w for a in als for w in a if len(w) >= 3 and not any(_slicna(w, g) for g in glave)
+                     and w not in ("od", "za", "u")]
+            # naziv (s kategorijom lanca) mora sadržavati cijeli neki alias kandidata
+            cijeli = [a for a in als if udio(a) == 1.0]
+            pogodjeni = [w for a in cijeli for w in a if w in oblik]
+            if not pogodjeni:
+                continue
+            # odbijen zbog riječi vrste („gazirani"): oblik kandidata mora biti ta vrsta („sok" nije)
+            if vrsta and not any(w.startswith(vrsta) or vrsta.startswith(w[:4]) for w in pogodjeni):
+                continue
+        o = (bool(glava) and glava in kod, max(udio(a) for a in als), udio({w for a in als for w in a}))
+        if ocjena is None or o > ocjena:
+            najbolji, ocjena = kod, o
+    return najbolji
+
+
+def odbij(naziv, alias, kat_sastojka=None, kat_lanca=None, kod=None):
+    """Razlog zašto proizvod NIJE taj sastojak, ili None (pravila 1–4; pravilo 5 je uzi_sastojak).
+    Razlog pravila 3 (prerađeno, a sastojak je svjež) počinje s „prerađeno, a sastojak je svjež".
+    Bez kategorije sastojka (stari server) ne odbija ništa."""
+    if kat_sastojka is None:
+        return None
+    if kod in _ISKLJUCENJA:
+        m = _ISKLJUCENJA[kod].search(naziv)
+        if m:
+            return f"drugi proizvod iste marke („{m.group(1)}\")"
+    kl = (kat_lanca or "").lower().translate(str.maketrans("čćšžđ", "ccszd"))
+    if kat_sastojka in NEPREHRANA:
+        return None
+    # 1. nije hrana
+    r = _izvan_aliasa(_NEHRANA_NAZIV, naziv, alias)
+    if r:
+        return f"nije hrana („{r}\")"
+    if _MJERE.search(naziv) and not _TEZINA.search(naziv):
+        return "nije hrana (mjere predmeta)"
+    if kl and _NEHRANA_KATEGORIJA.search(kl):
+        return f"kategorija lanca „{kat_lanca}\" nije hrana"
+    # 2. druga vrsta proizvoda / začinjeno
+    if kat_sastojka not in BEZ_PRAVILA_VRSTE:
+        od = _pocetak_aliasa(naziv, alias) + 1 if kat_sastojka in SAMO_IZA_ALIASA else 0
+        r = _izvan_aliasa(_VRSTA, naziv, alias, True, _DOPUSTENO_PO_KATEGORIJI.get(kat_sastojka), od)
+        if r and not _VRSTA_IZUZECI.search(naziv):
+            return f"druga vrsta proizvoda („{r}\")"
+    if kat_sastojka not in BEZ_PRAVILA_ZACINA:
+        r = _izvan_aliasa(_ZACINJENO, naziv, alias, True)
+        if r:
+            return f"začinjeno / s aromom („{r}\")"
+    # 3. svježe voće i povrće
+    if kat_sastojka in SVJEZE:
+        if _SUHO_VOCE.search(alias):
+            r = _izvan_aliasa(_SUHO_PRERADJENO, naziv, alias, True)
+            if r:
+                return f"prerađeno („{r}\")"
+        else:
+            r = _izvan_aliasa(_PRERADJENO, naziv, alias, True)
+            if r:
+                return f"prerađeno, a sastojak je svjež („{r}\")"
+            if kl and (re.search(r"smrz|zamrz|duboko", kl) or (
+                    re.search(r"zacin|konzerv|sjem|pakirano suho|suho voce|grick|slatk", kl)
+                    and not re.search(r"svjez|lisnat|povrc", kl))):
+                return f"kategorija lanca „{kat_lanca}\", a sastojak je svjež"
+    # 4. svježe meso i riba
+    if kat_sastojka in MESO and not _MESO_IZUZECI.search(naziv):
+        r = _izvan_aliasa(_MESO_PRERADJENO, naziv, alias, True)
+        if r:
+            return f"prerađeno meso („{r}\")"
+    if kat_sastojka in RIBA:
+        r = _izvan_aliasa(_RIBA_PRERADJENO, naziv, alias, True)
+        if r:
+            return f"prerađena riba („{r}\")"
+    return None
+
+
+# --- 6. Mlijeko po postotku mliječne masti ---------------------------------------------------
+# Recepti traže „Mlijeko punomasno 3,2%", a naziv „MLIJEKO TRAJNO 3,8% 1 L" pogađa alias „mlijeko trajno".
+_MASNOCA = re.compile(r"(?<![\d.,])(\d)(?:[.,](\d))?\s*%")
+_OBICNO_MLIJEKO = {"mlijeko_trajno_28", "mlijeko_svjeze", "mlijeko_punomasno", "mlijeko_obrano"}
+
+
+def po_masnoci(naziv, kod, kodovi):
+    """Kod mlijeka prema postotku masti u nazivu: ≥3,2 % → mlijeko_punomasno, ≤0,9 % → mlijeko_obrano;
+    inače (ili kad tog sastojka nema u kodovi) ostaje kod."""
+    if kod not in _OBICNO_MLIJEKO:
+        return kod
+    m = _MASNOCA.search(naziv)
+    if not m:
+        return kod
+    mm = float(m.group(1) + "." + (m.group(2) or "0"))
+    novi = "mlijeko_punomasno" if 3.2 <= mm <= 4.5 else "mlijeko_obrano" if mm <= 0.9 else None
+    return novi if novi in kodovi else kod
+
