@@ -1,6 +1,7 @@
 import datetime
 import logging
 import os
+import time
 from csv import DictReader
 from urllib.parse import unquote, urljoin
 
@@ -321,9 +322,22 @@ class VrutakCrawler(BaseCrawler):
             logger.warning(f"No content found at Vrutak index URL: {self.INDEX_URL}")
             return []
 
-        urls = self.parse_index(content).get(date, [])
+        index = self.parse_index(content)
+        urls = index.get(date, [])
         if not urls:
-            logger.warning(f"No Vrutak URLs found matching date {date:%Y-%m-%d}")
+            # 23.12.2026: GitHub runners got an index without the day's row all day long while the
+            # same page fetched from Croatia had it. Ask again past any cache before giving up.
+            newest = max(index) if index else None
+            logger.warning(
+                f"Vrutak index has no {date:%Y-%m-%d} (newest: {newest}, {len(content)} chars) — fetching again"
+            )
+            fresh = self.fetch_text(f"{self.INDEX_URL}?_={int(time.time())}")
+            if fresh:
+                index = self.parse_index(fresh)
+                urls = index.get(date, [])
+        if not urls:
+            newest = max(index) if index else None
+            logger.warning(f"No Vrutak URLs found matching date {date:%Y-%m-%d} (newest in index: {newest})")
 
         csv_urls = [url for url in urls if url.endswith(".csv")]
         return csv_urls or urls
