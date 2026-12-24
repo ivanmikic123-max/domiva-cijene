@@ -123,33 +123,11 @@ jobs:
       # domiva.hr. Prije je padao samo na grešku slanja, pa su lanci tiho otpadali od 13.11. (novi format
       # cjenika NN 132/2026) i nitko nije primijetio. Iznimka: dm subotom i nedjeljom (vikend cjenik objavi u ponedjeljak).
       # Ranije jutarnje pokretanje ne pada (lanci smiju kasniti) — osim ako ne fali više od 3.
+      # Od 24.12.: poruka kaže razlog — trgovac nije objavio cjenik ILI greška pri čitanju (pomocnica/alarm_lanci.py).
       - name: Jesu li stigli svi lanci?
         if: steps.sat.outputs.kreni == '1' && !cancelled() && !inputs.ponovi_uparivanje
         run: |
-          python3 -I - pomocnica/stanje-live.sqlite <<'PY'
-          import datetime as dt, os, sqlite3, sys
-          sys.path.insert(0, "pomocnica")
-          danas = dt.date.today()
-          svi = __import__("posalji_cijene").LANCI
-          trazeni = [l for l in os.environ.get("DOMIVA_CHAINS_RUCNO", "").split(",") if l] or svi
-          if danas.weekday() >= 5:
-              trazeni = [l for l in trazeni if l != "dm"]
-          try:
-              gotovi = {l for (l,) in sqlite3.connect(sys.argv[1]).execute("SELECT lanac FROM lanci WHERE datum = ?", (danas.isoformat(),))}
-          except Exception:
-              gotovi = set()
-          fale = [l for l in trazeni if l not in gotovi]
-          sat = dt.datetime.now().hour
-          print(f"Stiglo danas: {len(trazeni) - len(fale)}/{len(trazeni)} lanaca")
-          if not fale:
-              sys.exit(0)
-          print("Fale: " + ", ".join(fale))
-          konacno = sat >= 12 or os.environ.get("DOGADAJ") != "schedule"
-          if konacno or len(fale) > 3:
-              print(f"::error::Cijene nisu stigle za {len(fale)} lanaca: {', '.join(fale)}. Pogledaj dnevnik crawlera (Artifacts) — trgovac je vjerojatno promijenio format.")
-              sys.exit(1)
-          print("Jutarnje pokretanje — kasniji pokušaj ih pokuplja; alarm tek ako i tada fale.")
-          PY
+          python3 -I pomocnica/alarm_lanci.py pomocnica/stanje-live.sqlite cjenici/cjenici.log
         env:
           DOGADAJ: ${{ github.event_name }}
           DOMIVA_CHAINS_RUCNO: ${{ inputs.lanci }}
