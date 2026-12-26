@@ -1,5 +1,9 @@
 # Kućna pomoćnica — dnevni cjenici: povuci cjenike svih lanaca i pošalji promjene na domiva.hr.
 # Zamjenjuje LaunchAgent na Macu (od 16.10.2026.). Isto ručno: Actions → Cijene → Run workflow.
+# Od 26.12.2026. glavno pokretanje je izvana: cron-job.org u 09:05 i 12:30 po Zagrebu zove GitHub API
+# (POST …/actions/workflows/cijene.yml/dispatches, tijelo {"ref":"main"}; ključ smije samo Actions na ovom repou).
+# GitHub zakazane poslove pokreće 5–20 h kasnije, a iza ponoći ih korak „prije 9 h" preskoči (od 25.11. do
+# 25.12. 7 dana bez cijena) — zato su zakazana pokretanja ispod samo rezerva.
 name: Cijene
 
 on:
@@ -124,6 +128,8 @@ jobs:
       # cjenika NN 132/2026) i nitko nije primijetio. Iznimka: dm subotom i nedjeljom (vikend cjenik objavi u ponedjeljak).
       # Ranije jutarnje pokretanje ne pada (lanci smiju kasniti) — osim ako ne fali više od 3.
       # Od 24.12.: poruka kaže razlog — trgovac nije objavio cjenik ILI greška pri čitanju (pomocnica/alarm_lanci.py).
+      # Od 26.12.: prije 12 h tolerantno i kad pokreće cron-job.org; Gavranović se očekuje tek od 12 h (objavljuje
+      # postupno); na državni blagdan „nije objavio" nije alarm; isti lanac najviše jedan mail dnevno.
       - name: Jesu li stigli svi lanci?
         if: steps.sat.outputs.kreni == '1' && !cancelled() && !inputs.ponovi_uparivanje
         run: |

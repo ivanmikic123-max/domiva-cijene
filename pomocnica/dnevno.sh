@@ -1,7 +1,7 @@
 #!/bin/bash
 # =============================================================================
-# Kućna pomoćnica — dnevni posao: GitHub Actions (.github/workflows/cijene.yml) svaki dan u 09:00 po
-# zagrebačkom vremenu; radi i ručno na Macu (bash alati/pomocnica/dnevno.sh). Radi na macOS-u i Linuxu.
+# Kućna pomoćnica — dnevni posao: GitHub Actions (.github/workflows/cijene.yml); pokreće ga cron-job.org u 09:05 i
+# 12:30 po zagrebačkom vremenu (zakazana pokretanja u cijene.yml su rezerva). Radi na macOS-u i Linuxu.
 #   1) crawler (~/domiva/alati/crawler) povuče cjenike svih lanaca u ~/domiva/alati/cjenici/raw/<datum>/
 #   2) posalji_cijene.py pošalje promjene na svaki cilj iz ciljevi.json → "dnevno" (live)
 #   3) čišćenje: sirovi cjenici stariji od 7 dana, dnevnici veći od 5 MB, stari backupi baze
@@ -14,6 +14,7 @@ ALATI="$(cd "$OVDJE/.." && pwd)"
 CRAWLER="$ALATI/crawler"
 CJENICI="$ALATI/cjenici"
 DATUM="$(date +%F)"
+RUCNO="${DOMIVA_CHAINS:-}"   # lanci zadani ručno (polje „lanci" u Run workflow) — idu uvijek, bez odgađanja
 mkdir -p "$CJENICI/raw"
 
 echo "=== $(date '+%F %T') dnevni posao pomoćnice"
@@ -41,6 +42,20 @@ fi
 # Lanci redom (bez Lorenca, Brodokomerca, Bure i Djelo Vodice — Ivan 16.10.2026.; bez Rota — Ivan 23.12.2026., pokvareni barkodovi); isti popis je LANCI u posalji_cijene.py.
 LANCI="boso,branka,dukat,eurospin,gavranovic,jadranka_trgovina,kaufland,konzum,ktc,lidl,metro,ntl,plodine,ribola,spar,stanic,stridon,studenac,tommy,trgocentar,trgovina-krk,vrutak,zabac,dm"
 [ -z "${DOMIVA_CHAINS:-}" ] && export DOMIVA_CHAINS="$LANCI"
+
+# Lanci koji cjenike objavljuju postupno ujutro (Gavranović 3.12. u 10 h: 152 od 179 poslovnica, u 11 h svih 179):
+# lanac poslan jednom u danu isti dan se više ne šalje, pa ih prije 12 h preskačemo — pokupi ih podnevno pokretanje.
+# Isti popis je KASNE u alarm_lanci.py.
+KASNE="gavranovic"
+if [ -z "$RUCNO" ] && [ "$(date +%-H)" -lt 12 ]; then
+  PRIJE="$DOMIVA_CHAINS"
+  for L in $KASNE; do
+    DOMIVA_CHAINS=$(echo ",${DOMIVA_CHAINS}," | sed -e "s/,${L},/,/" -e 's/^,//' -e 's/,$//')
+  done
+  export DOMIVA_CHAINS
+  if [ -z "$DOMIVA_CHAINS" ]; then echo "→ prije podneva nema što povući ($KASNE čeka 12 h)"; exit 0; fi
+  [ "$PRIJE" != "$DOMIVA_CHAINS" ] && echo "→ prije podneva bez: $KASNE (objavljuje postupno, ide u podnevnom pokretanju)"
+fi
 
 # --- 1) Crawler -----------------------------------------------------------
 if [ "${PRESKOCI_CRAWLER:-0}" != "1" ]; then
