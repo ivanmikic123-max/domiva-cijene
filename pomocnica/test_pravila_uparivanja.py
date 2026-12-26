@@ -184,6 +184,17 @@ SLUCAJEVI = [
     ("BAKALAR ORLY KONZUM", None, None),
     ("CHIO TORTILLA ORIGINAL 110g", None, None),
     ("SIR SVJEŽI 200 g ZRNATI VLASAC", None, "sir_svjezi"),   # sir, ne svježi vlasac
+    ("VRGANJI SPECIAL DESPAR 20 g", None, None),          # sušeni, a naziv to ne kaže
+    ("BOSILJAK 10G KONZUM", None, None),
+    ("ZAČ.VLASAC SJEC.S-BUDG. 12,5 g", None, None),
+    ("PERSIN LIST BOC.10 G PLODINE", None, None),
+    ("LIKER BOROVNICHKA ELEGANCE 0.7 MARASKA (6)", None, None),
+    ("VLASAC 30 g", None, "vlasac"),
+    ("ZAČ.PAPRIKA SLAT.VEG.POD.200 g", None, "crvena_paprika_zacin"),   # mljevena → začin, ne svježa paprika
+    ("RAJČICA SITNO SJEC. 400 g COOP", None, None),
+    ("BOSILJAK 30 g", None, "bosiljak"),
+    ("MAZURAN 5 G PLODINE", None, "mazuran_svjezi"),      # svježi se ne prodaje
+    ("ŠAMPINJONI 500 g", None, "gljive_sampinjoni"),
     # … i pravi proizvodi koji ostaju (Felix kečap, Chio pistacije, Dr. Oetker DEK, istarske lazanjice…)
     ("RAVIOLI AURELIA KOZJI SIR/MAS.250 G NASE KLASJE", None, "ravioli"),
     ("KLC.Bosiljak usitnjeni 10g", None, "bosiljak_susen"),

@@ -190,8 +190,8 @@ _ISKLJUCENJA = {
     "zelena_salata": re.compile(r"\b(rajcic[a-z]*|kukuruz[a-z]*|krastav[a-z]*|mix|mijesan[a-z]*|rukol[a-z]*|radic[a-z]*|"
                                 r"matovil[a-z]*|kupus[a-z]*|mrkv[a-z]*)\b"),   # „ZELENA SALATA SA RAJČICOM 1 kg"
     "balzamicni_ocat": re.compile(r"\b(krem[a-z]*|crema|cream|glaz[a-z]*|glassa|redukc[a-z]*|perl[a-z]*|biser[a-z]*)\b"),   # „Aceto Balsamico krema"
-    "maraschino": re.compile(r"\b(amaro|cherry|visnj[a-z]*|pelinkov[a-z]*|orahov[a-z]*|travaric[a-z]*|sljivovic[a-z]*|"
-                             r"kruskovac|rakij[a-z]*|gin|vodk[a-z]*|brandy)\b"),   # „LIKER AMARO ZARA MARASKA" (Maraska je tvrtka)
+    # Maraska je tvrtka (Amaro, Borovnichka, Pelinkovac, Cherry Brandy…): Maraschino je samo proizvod koji to piše
+    "maraschino": re.compile(r"^(?!.*\b(?:marasch|maraskin))(\S+)"),
     # čips pod imenom umaka ili tortilje („CHIO KROKI KROKET KETCHUP", „CHIO TORTILLA HOT SAUCE")
     "kecap": re.compile(r"\b(chio|kroki|kroket|cubics|tip top|smoki|flips|grick[a-z]*)\b"),
     "tortilje": re.compile(r"\b(chio|chips|cips|nacho[a-z]*|cheese|salted|hot sauce)\b"),
@@ -223,7 +223,22 @@ _PRERADJENO = _r(
     r"\bbosko\b", r"\bvegeta\b", r"\bsjeme", r"\bsj\b", r"\bsuh[aeiou]?\b",   # „SMOKVA SUHA" nije svježa smokva
     r"\busitnj", r"\bu zrnu\b",   # „KLC.Bosiljak usitnjeni 10g" je suhi začin, „KLC.Korijandar u zrnu" sjemenke
     r"\bsir\b", r"\bkruh\b", r"\bpeppadew",   # „SIR … VLASAC" je sir, „KRUH ZRNOPAN KADULJA" kruh, peppadew ukiseljen
+    r"(?<!svj\.)(?<!svj )(?<!svj\. )\bzac\b", r"\bzacin(?!sko bilj)", r"\bsjec\b", r"\bboc\b", r"\bbocic", r"\bdrobljen", r"\bposipac",   # „ZAČ.VLASAC SJEC.", „PERŠIN LIST BOC.10 G"
 )
+# Svježe bilje do 15 g i svježe gljive do 50 g u pakiranju su suhi začin / sušene gljive i kad naziv to ne kaže
+# („BOSILJAK 10G KONZUM", „PERŠIN 10 gr TO JE TO", „VRGANJI SPECIAL DESPAR 20 g" — 2,99 € za 20 g sušenih
+# bilo je 37 € za 250 g svježih u juhi). Svježeg bilja do 20 g u cjenicima nema (prosinac 2026.).
+# Svježi mažuran se ne prodaje, recepti ga u praksi koriste suhog — njemu malo pakiranje ostaje.
+_GRAMA = re.compile(r"(?<!\d)(?<!\d[.,])(\d+(?:[.,]\d+)?)\s*(?:g|gr|grama)\b")
+_SUHO_SMIJE = {"mazuran_svjezi"}
+_SVJEZE_GLJIVE = {"gljive_vrganji", "gljive_sampinjoni", "gljive_bukovace"}
+
+
+def _grama_u_nazivu(naziv):
+    m = _GRAMA.search(naziv)
+    return float(m.group(1).replace(",", ".")) if m else None
+
+
 # Voće koje se ionako prodaje suho ili mljeveno (orašasti plodovi, sjemenke, suho voće):
 # za njih ne vrijedi pravilo 3, nego samo „slano / dimljeno / brašno" (pečeni lješnjak je za kolač).
 _SUHO_VOCE = re.compile(r"\b(badem|orah|orasi|oras|ljesnj|kikirik|indijsk|pistac|sjemenk|chia|lan\b|lanen|datul|"
@@ -507,6 +522,10 @@ def odbij(naziv, alias, kat_sastojka=None, kat_lanca=None, kod=None):
             r = _izvan_aliasa(_PRERADJENO, naziv, alias, True)
             if r:
                 return f"prerađeno, a sastojak je svjež („{r}\")"
+            g = _grama_u_nazivu(naziv)
+            if g is not None and ((kat_sastojka == "svjeze-zacinsko-bilje" and g <= 15 and kod not in _SUHO_SMIJE)
+                                  or (kod in _SVJEZE_GLJIVE and g <= 50)):
+                return f"prerađeno, a sastojak je svjež (pakiranje {g:g} g je suho)"
             if kl and (re.search(r"smrz|zamrz|duboko", kl) or (
                     re.search(r"zacin|konzerv|sjem|pakirano suho|suho voce|grick|slatk", kl)
                     and not re.search(r"svjez|lisnat|povrc", kl))):
