@@ -67,6 +67,13 @@ GRAMA_PO_GLAVICI_CESNJAKA = 50
 # cijenu po kg koja ne odgovara cijeni: SVINJSKI VRAT BK 5,69 € uz „2,28 €/kg" bio je 2,5 kg, TELEĆI BUT 3 kg,
 # pa je jelo ispadalo 2–4× jeftinije (pregled svih recepata 26.12.2026.) → 1 kg/l, osim kad naziv kaže količinu
 _RINFUZA = re.compile(r"rinfuz", re.IGNORECASE)
+# Svježe začinsko bilje i vezice prodaju se na komad (vezica, teglica, kutijica), ne na vagu: „VLASAC SVJEŽI
+# ZB BIO ZONE" 1,69 € bez ikakve količine web je čitao kao 1 kg → vlasac 1,69 €/kg u cijeni jela (26.12.2026.).
+# Samo kad ništa drugo ne kaže količinu; korijen (peršin, đumbir) i suho bilje ostaju kako jesu.
+_BILJE_NA_KOMAD = re.compile(
+    r"\b(vlasac|per[sš]in|bosiljak|kopar|miro[dđ]ij|metvic|kadulj|ru[zž]marin|timijan|maj[cč]in[ae] du[sš]ic|"
+    r"korijand[ae]r|cilantro|estragon|ma[zž]uran|origano|mati[cč]njak|vezic)", re.IGNORECASE)
+_NIJE_NA_KOMAD = re.compile(r"korijen|[đd]umbir|\bsuh|su[sš]en|mljeven|drobljen|\bza[cč]", re.IGNORECASE)
 NAJVECE_PAKIRANJE = 1_000_000   # g ili ml (1000 kg / 1000 l)
 
 
@@ -236,4 +243,8 @@ def _pakiranje(naziv: str | None, q: float | None, u: str | None,
     # 7. upisani cijeli broj komada
     if q and q >= 1 and u == "kom" and abs(q - round(q)) < 1e-9:
         return float(round(q)), "kom"
+
+    # 8. svježe bilje / vezica bez ikakve količine → 1 komad (vidi _BILJE_NA_KOMAD)
+    if u not in ("kg", "l") and _BILJE_NA_KOMAD.search(naziv) and not _NIJE_NA_KOMAD.search(naziv):
+        return 1.0, "kom"
     return None, None

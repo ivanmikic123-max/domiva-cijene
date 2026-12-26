@@ -64,6 +64,14 @@ SLUCAJEVI = [
     (("ČEŠNJAK 10/1 RINFUZA", None, "kom", 4.49, 4.49, "RINFUZA POVRĆE"), (500, "g")),   # 10 glavica
     (("SIR GAUDA 2,5", None, "kg", 11.58, 4.63), (2500, "g")),   # bez rinfuze omjer i dalje vrijedi
     (("Krastavac salatni komad", 0.25, "kom", 0.89, 0.89), (250, "g")),
+    # svježe bilje / vezica bez količine = 1 komad, ne 1 kg na vagu (26.12.2026.)
+    (("VLASAC SVJEŽI ZB BIO ZONE", None, None, 1.69, 1.69), (1, "kom")),
+    (("PERŠIN", None, None, 0.59, 0.59), (1, "kom")),
+    (("MLADI LUK VEZICA", None, None, 0.79, 0.79), (1, "kom")),
+    (("VLASAC 30 g", None, None, 1.59, 53.0), (30, "g")),                      # naziv kaže količinu
+    (("PERŠIN KORIJEN Š-24", None, "kg", 2.59, 2.59), (1000, "g")),            # korijen na vagu
+    (("ĐUMBIR", None, None, 3.99, 3.99), (None, None)),                        # đumbir i dalje web
+    (("POVRĆE SVJEŽE PERŠIN FRANCUSKI SVJEŽI", 1, "kg", 3.24, 3.24), (1000, "g")),   # lanac kaže kg
     # na vagu
     (("BANANA", 1, "kg", 1.45, 1.45), (1000, "g")),
     (("LUK SREBRENAC", None, "kg", 1.99, 0.0), (1000, "g")),
