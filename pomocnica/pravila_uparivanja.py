@@ -44,10 +44,12 @@ _NEHRANA_NAZIV = _r(
     r"\bpjena za\b", r"\bregenerator", r"\bza perilicu", r"\bza rublje", r"\bza sude\b", r"\bza pod\b",
     r"\bpijesak", r"\bpribor\b", r"\bsprej za\b", r"\bboja za\b", r"\bpoklon vrec", r"\bpoklon kutij",
     r"\bvrecic[ae] za\b", r"\bpodmetac", r"\bstalak", r"\bmlinac za\b", r"\bmjesalic", r"\bmadrac", r"\bumjetn",
-    r"\bprotiv moljac",
+    r"\bprotiv moljac", r"\bsquish",   # „EPIC SQUISH Maslac" je igračka
+    r"\bza usne\b", r"\bza tijelo\b", r"\bmelem\b",   # „Maslac za usne", „Maslac za tijelo", „MELEM LIP MASLAC"
+    r"\bstiropor", r"\bdeko\b", r"\bptic[aeiu]\b", r"\becover\b", r"\btab\b", r"\btablet",   # „JAJA STIROPOR", „DB ptica sjemenke", „ECOVER LIMUN 24 TAB"
 )
 # Mjere predmeta („14x5 cm") — ali „TORTILLA 8X20cm 320 g" je hrana (8 komada promjera 20 cm).
-_MJERE = re.compile(r"\b\d+\s*x\s*\d+\s*cm\b")
+_MJERE = re.compile(r"\b\d+(?:[.,]\d+)?\s*x\s*\d+(?:[.,]\d+)?\s*cm(?![a-z])")
 _TEZINA = re.compile(r"\d\s*(g|gr|kg|ml|l|dl|cl)\b")
 # Kategorija lanca koja kaže da proizvod nije hrana (Ribola, Studenac, Tommy, Stridon… je imaju).
 _NEHRANA_KATEGORIJA = _r(
@@ -77,7 +79,8 @@ _VRSTA = _r(
     r"\bdzem", r"\bmarmelad", r"\bpekmez", r"\bkompot", r"\bkandir",
     r"\bjuha\b", r"\bjuhe\b", r"\bjuhu\b", r"\btemeljac", r"\bpire\b", r"\bsalata\b", r"\bburek", r"\bpita\b",
     r"\bpizza", r"\bgotov", r"\bjelo\b", r"\bcarbonar", r"\bbolognes", r"\bdinstan", r"\bporcij",
-    r"\bsa? (sirom|umakom|mesom|piletinom|tunom|sunkom|rizom|mrkvom|povrcem|krumpirom|kobasicom)\b",   # složeno jelo
+    r"\bsa? (sirom|umakom|mesom|piletinom|tunom|sunkom|rizom|mrkvom|povrcem|krumpirom|kobasicom|noklicama|njokima|"
+    r"tjesteninom|palentom|slagom)\b",   # složeno jelo
     r"\bpeanut butter", r"\bmaslac od\b", r"\bresetk", r"\brestk",
 )
 # Uz koje sastojke koja riječ vrste NIJE drugi proizvod (krafna s marmeladom je krafna,
@@ -129,12 +132,43 @@ _ISKLJUCENJA = {
         r"teff|bez gl[a-z]*|bezglut[a-z]*|b\.g|gluten[a-z]*|mix|schar|schaer|durum|semol[a-z]*|smjes[a-z]*|"
         r"mjes[a-z]*|punozrn[a-z]*|pun\.? ?zrn[a-z]*|krusn[a-z]*|tamn[a-z]*|polubijel[a-z]*|"
         r"t\W*(?:8|9)\d\d|t\W*1\d\d\d|tip\W*1\d\d\d|1100|1600|850)\b"),
-    "maslac": re.compile(r"\b(pistac[a-z]*|kikirik[a-z]*|badem[a-z]*|ljesnj[a-z]*|lesnj[a-z]*|indijsk[a-z]*|ora[hs][a-z]*|"
-                         r"kakao|shea|karite|kokos[a-z]*|sezam[a-z]*|tahini|peanut|baklav[a-z]*|kesten[a-z]*)\b"),
+    "maslac": re.compile(r"\b(pistac[a-z]*|kikir[a-z]*|badem[a-z]*|ljesnj[a-z]*|lesnj[a-z]*|indijsk[a-z]*|ora[hs][a-z]*|"
+                         r"kakao|shea|karite|kokos[a-z]*|sezam[a-z]*|tahini|peanut|baklav[a-z]*|kesten[a-z]*|"
+                         r"toast|tost|kukuruz[a-z]*|chio|kokic[a-z]*|tartuf[a-z]*|madeleine|protein[a-z]*|karam[a-z]*|"
+                         r"light|tricetvrt[a-z]*)\b"),
     "papirnate_maramice": re.compile(r"\b(vl|vlazn[a-z]*|mokr[a-z]*|baby|bebe|intim[a-z]*|kamilic[a-z]*)\b"),
     # rum za kolače je pravi rum; „RUM COLA", „RUM CREAM", „RUM KOKOS" (bomboni/liker), „RUM ŠEĆER" (aroma) nisu
     "rum": re.compile(r"\b(cola|coca|mix|cream|krem[a-z]*|punch|kokos[a-z]*|wafers?|bar|kugl[a-z]*|draz[a-z]*|stangl[a-z]*|"
                       r"sec[a-z]*|arom[a-z]*|cok[a-z]*|choco[a-z]*|praline|bombon[a-z]*|desert[a-z]*)\b"),
+    # čokolada za kuhanje je obična tamna ili „za kuhanje"; s lješnjacima, đumbirom, kokosom, okusom ili punjenjem
+    # je čokolada za jelo, a medenjaci, vruća čokolada (napitak), Toblerone i lisnato tijesto nisu čokolada
+    "cokolada_za_kuhanje": re.compile(
+        r"\b(ljesnj[a-z]*|lesnj[a-z]*|badem[a-z]*|pistac[a-z]*|kokos[a-z]*|djumbir[a-z]*|dumbir[a-z]*|naran[a-z]*|"
+        r"ment[aeiou][a-z]*|mint[a-z]*|sol|soli|karamel[a-z]*|riz[aeiu]?|rizom|kupin[a-z]*|malin[a-z]*|jagod[a-z]*|visnj[a-z]*|"
+        r"brusnic[a-z]*|grozdic[a-z]*|ora[hs][a-z]*|kikirik[a-z]*|keks[a-z]*|rum|liker[a-z]*|kav[aeiu]|kavom|chili|cili|"
+        r"cimet[a-z]*|vanilij[a-z]*|krem[a-z]*|punjen[a-z]*|nugat[a-z]*|komadic[a-z]*|medenjac[a-z]*|vruc[a-z]*|"
+        r"napit[a-z]*|toblerone|ferrero|rocher|lisnat[a-z]*|"
+        r"bijel[a-z]*|blanc|white|mlijecn[a-z]*|topl[a-z]*|kugl[a-z]*|mozart|lindor|mousse|borovnic[a-z]*|"
+        r"marcipan[a-z]*|jaj[a-z]*|uskrs[a-z]*|zitar[a-z]*|mix|bad|bang|bng)(?![a-z])"),   # (?![a-z]): i „s rižom200g"
+    # pregled najjeftinijih proizvoda u cijeloj Hrvatskoj (cijena jela, 26.12.): krivi proizvodi pod istim imenom
+    "papar_crni": re.compile(r"\b(set|solnic[a-z]*|mlin[a-z]*|posud[a-z]*|cm)(?![a-z])"),   # „SET ZA SOL I PAPAR 10.5 cm"
+    "muskatni_orascic": re.compile(r"\b(vin[aoe]?|momjan[a-z]*|kozlovic|zut[aio]|ruz[aiu]|polusuh[a-z]*|slatk[a-z]*|"
+                                   r"desertn[a-z]*|pjenus[a-z]*|0[.,]\d+(?!\d|\s*(?:kg|g)\b))(?![a-z])"),   # „MUŠKAT MOMJANSKI 0.5" je vino
+    # „U PANKO PANADI"; „KOMADI PETELJKE … GIANA" je konzerva bez riječi „konzerva" (ostale konzerve preusmjerava uzi_sastojak)
+    "gljive_sampinjoni": re.compile(r"\b(panad[a-z]*|panko|pohan[a-z]*|punjen[a-z]*|rizot[a-z]*|peteljk[a-z]*|giana)\b"),
+    "puding_prah": re.compile(r"\b(slag[a-z]*|cupic[a-z]*|casic[a-z]*|protein[a-z]*|danett[a-z]*|monte|"
+                              r"1[02579]5\s*g|200\s*g|\d\s*x\s*\d+\s*g)(?![a-z])"),   # gotov puding u čašici
+    "lesnjak": re.compile(r"\b(cokolin[a-z]*|cokolad[a-z]*|kakao|liker[a-z]*|arom[a-z]*)\b"),   # „LJEŠNJAK ČOKOLINO" su žitarice
+    "orah": re.compile(r"\b(kokos[a-z]*|brazil[a-z]*|pekan[a-z]*|indijsk[a-z]*|makadam[a-z]*|kikirik[a-z]*|muskat[a-z]*|"
+                       r"liker[a-z]*|orahovac)\b"),   # „ORAH KOKOSOV", „Kokos orah"
+    "limun": re.compile(r"\b(radensk[a-z]*|studen[a-z]*|jamnic[a-z]*|vod[aeiu]|mineraln[a-z]*|caj[a-z]*|ice|tea|tonic|"
+                        r"cedevit[a-z]*|bombon[a-z]*)\b"),   # „RADENSKA LIMUN 1,5", „STUDENA LIMUN"
+    "jabuka": re.compile(r"\b(pago|vindi|fis|stakl[a-z]*|slim|susen[a-z]*|suh[aei]|ocat|kriske|cedevit[a-z]*|"
+                         r"0[.,]\d+(?!\d|\s*(?:kg|g)\b))"),   # „PAGO JABUKA 0,2STAKLO", „VINDI JABUKA 1/1 SLIM" su sok; „0,75 kg" ostaje
+    "kakao": re.compile(r"\b(lumpi|chocomilk|choco|instant|napit[a-z]*|granul[a-z]*|cokolino|nesquik|benco|ovomaltin[a-z]*|"
+                        r"kakao krem[a-z]*|zitaric[a-z]*)\b"),   # „KAKAO LUMPI" je napitak
+    "jogurt": re.compile(r"\b(jogobell[a-z]*|vocn[a-z]*|jagod[a-z]*|banan[a-z]*|breskv[a-z]*|visnj[a-z]*|borovnic[a-z]*|"
+                         r"malin[a-z]*|vanilij[a-z]*|cokolad[a-z]*|musli|zitaric[a-z]*|protein[a-z]*)\b"),   # voćni jogurt
     # mak za kolače je zrno ili mljeveni; „MAK NADJEV", „MAK KOCKA", „MAK GIBANICA", „MAK BUKETIĆ" nisu
     "mak": re.compile(r"\b(nadjev[a-z]*|kock[a-z]*|gibanic[a-z]*|buketic[a-z]*|strudl[a-z]*|savijac[a-z]*|kolac[a-z]*|"
                       r"rolad[a-z]*|cvijet[a-z]*|sjeme za sadnju)\b"),

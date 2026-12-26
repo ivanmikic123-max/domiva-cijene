@@ -21,7 +21,9 @@ Bez vanjskih biblioteka — samo standardni Python 3.9.
 import argparse
 import csv
 import datetime as dt
+import gc
 import gzip
+import itertools
 import json
 import os
 import re
@@ -308,11 +310,18 @@ def ucitaj_grupiranje(db):
     """Grupiranje iz zadnjeg poslanog stanja svih lanaca (proizvodi koji su danas novi grupiraju se prema njemu)."""
     t0 = time.time()
     redovi = []
-    for lanac, k, meta in db.execute("SELECT lanac, k, meta FROM proizvodi"):
+    for lanac, k, meta, saz in db.execute("SELECT lanac, k, meta, sazetak FROM proizvodi"):
         e, naz, b, q, u = json.loads(meta)[:5]
-        redovi.append((lanac, k, e, naz, b, q, u))
+        s = json.loads(saz) if saz else None
+        # uobičajena cijena: gitara-kutija od 52 € nije boca od 22 €, Metroov karton nije limenka
+        redovi.append((lanac, k, e, naz, b, q, u, s[1] if s else None))
     g = Grupiranje(redovi)
     ispis(f"grupiranje: {len(redovi)} proizvoda, {len(g.grupe)} EAN grupa, {time.time() - t0:.0f}s")
+    # Grupe ostaju do kraja: Pythonov čistač ih više ne prolazi (milijuni objekata pri svakom
+    # velikom čišćenju, a na runneru bi tako dirao i stranice prebačene u swap).
+    del redovi
+    gc.collect()
+    gc.freeze()
     return g
 
 
@@ -401,7 +410,7 @@ def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi, grupiranje=None):
             # Grupa (isti proizvod u drugim lancima) i gramaža po većini lanaca kad je vlastita očito kriva
             gr = None
             if grupiranje is not None:
-                gr, q, u = grupiranje.odredi(lanac, k, e, naz, b, q, u)
+                gr, q, u = grupiranje.odredi(lanac, k, e, naz, b, q, u, uob)
                 v = json.dumps([gr, q, u])
             if st and st[0] == m and st[1] == saz and (grupiranje is None or grupe_stare.get(k) == v):
                 continue
@@ -421,16 +430,28 @@ def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi, grupiranje=None):
         db.executemany("DELETE FROM grupirano WHERE lanac = ? AND k = ?", [(lanac, k) for k in nestali])
 
         ops += p_ops
-        ops += [{"t": "c", "s": s, "k": k, "p": p, "sp": sp, "up": up, "b30": b30, "a": a}
-                for s, k, p, sp, up, b30, a in nove]
-        ops += [{"t": "x", "s": s, "k": k} for s, k in brisanja]
-        ops += [{"t": "xp", "k": k} for k in nestali]
+
+        # Cijene i brisanja postaju operacije tek pri slanju, paket po paket (isti redoslijed kao prije):
+        # Konzumovih ~4 mil. promjena odjednom kao rječnici bilo je ~1,3 GB više u vrhu memorije,
+        # a grupiranje (25.12.2026.) samo drži ~4 GB na runneru od 7 GB.
+        def sve_ops():
+            yield from ops
+            for s, k, p, sp, up, b30, a in nove:
+                yield {"t": "c", "s": s, "k": k, "p": p, "sp": sp, "up": up, "b30": b30, "a": a}
+            for s, k in brisanja:
+                yield {"t": "x", "s": s, "k": k}
+            for k in nestali:
+                yield {"t": "xp", "k": k}
+        n_ops = len(ops) + len(nove) + len(brisanja) + len(nestali)
 
         # Slanje
         uvoz = srv.zahtjev("pocni", {"lanac": lanac, "datum": datum, "nacin": "puni" if puni else "promjene"})["uvoz"]
         gresaka = 0
-        for i in range(0, len(ops), OPERACIJA_PO_PAKETU):
-            dio = ops[i:i + OPERACIJA_PO_PAKETU]
+        izvor = sve_ops()
+        while True:
+            dio = list(itertools.islice(izvor, OPERACIJA_PO_PAKETU))
+            if not dio:
+                break
             tijelo = gzip.compress("\n".join(json.dumps(o, ensure_ascii=False, separators=(",", ":")) for o in dio)
                                    .encode(), compresslevel=6)
             r = srv.zahtjev("paket", gzip_tijelo=tijelo, upit={"uvoz": uvoz})
@@ -438,7 +459,7 @@ def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi, grupiranje=None):
         r = srv.zahtjev("zavrsi", {"uvoz": uvoz})
         db.execute("INSERT OR REPLACE INTO lanci VALUES (?,?)", (lanac, datum))
         db.execute("COMMIT")
-        ispis(f"{lanac:18} OK  {'PUNI ' if puni else ''}{len(ops):>8} promjena, "
+        ispis(f"{lanac:18} OK  {'PUNI ' if puni else ''}{n_ops:>8} promjena, "
               f"{r.get('cijena')} cijena na serveru, {gresaka} grešaka, {time.time() - t0:.0f}s")
         return "ok"
     except Exception:

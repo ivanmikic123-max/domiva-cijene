@@ -63,6 +63,13 @@ SLUCAJEVI = [
     (("CAJNA KOBASICA XXL1KOM MA PIK VRBOVEC", None, "kg", 17.69, 17.69), (1000, "g")),
     (("NEKTARINA AGROVIR", None, "kg", 2.33, 2.33), (1000, "g")),
     (("NARANCA ZA SOKOVNIK", None, "kg", 1.49, 1.49), (1000, "g")),
+    (("PATLIĐAN", None, "kg", 2.49, 2.49), (1000, "g")),
+    (("1 0L BADEL VINO PLAVAC", None, "l", 4.99, 4.99), (1000, "ml")),
+    # cijena = cijena po jedinici, a jedinice nema: komadna roba, ne 1 kg (Trgocentar, Konzum, Eurospin, KTC)
+    (("ŠARNIR 8/10 MAT-PROM", None, None, 2.12, 2.12), (None, None)),
+    (("METLA SOBNA 320, ARIS", None, None, 3.49, 3.49), (None, None)),
+    (("HULAHOPKE RELAX 50 DEN V.1/2 CRNE", 1, None, 2.99, 2.99), (None, None)),
+    (("BRAŠNO PŠENIČNO T-550 1KG", None, None, 0.99, 0.99), (1000, "g")),
 ]
 
 
@@ -70,7 +77,10 @@ def main():
     greske = 0
     for ulaz, ocekivano in SLUCAJEVI:
         dobiveno = pakiranje(*ulaz)
-        ok = dobiveno[1] == ocekivano[1] and dobiveno[0] is not None and abs(dobiveno[0] - ocekivano[0]) <= 0.01 * ocekivano[0]
+        if ocekivano[0] is None:
+            ok = dobiveno == (None, None)
+        else:
+            ok = dobiveno[1] == ocekivano[1] and dobiveno[0] is not None and abs(dobiveno[0] - ocekivano[0]) <= 0.01 * ocekivano[0]
         if not ok:
             greske += 1
             print(f"KRIVO: {ulaz[0]} → {dobiveno}, očekivano {ocekivano}")

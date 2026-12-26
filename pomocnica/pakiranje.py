@@ -210,7 +210,10 @@ def _pakiranje(naziv: str | None, q: float | None, u: str | None,
             return round(q * 1000, 3), ("ml" if _je_tekucina(naziv, None) else "g")
 
     # 5. omjer cijene i cijene po kg/l
-    if omjer is not None and 0.005 <= omjer <= 30:
+    #    Cijena = cijena po jedinici bez ikakve upisane jedinice nije dokaz od 1 kg: tako Konzum, Trgocentar,
+    #    Eurospin i KTC upisuju i komadnu robu (metla, vaza, hulahopke, fascikl → bilo je „1 kg").
+    #    Uz „kg"/„l" ostaje 1 kg/l (salama, sir, povrće na vagu); web za recepte i tada pogađa sam (pomPakiranje).
+    if omjer is not None and 0.005 <= omjer <= 30 and not (u is None and dokaz is None):
         if u != "kom" or omjer < 0.998 or (q and abs(q - round(q)) > 1e-9):
             return round(omjer * 1000, 3), ("ml" if _je_tekucina(naziv, u) else "g")
 

@@ -1,7 +1,9 @@
 # Kućna pomoćnica — dnevni cjenici: povuci cjenike svih lanaca i pošalji promjene na domiva.hr.
 # Zamjenjuje LaunchAgent na Macu (od 16.10.2026.). Isto ručno: Actions → Cijene → Run workflow.
-# Od 26.12.2026. glavno pokretanje je izvana: cron-job.org u 09:05 i 12:30 po Zagrebu zove GitHub API
-# (POST …/actions/workflows/cijene.yml/dispatches, tijelo {"ref":"main"}; ključ smije samo Actions na ovom repou).
+# Od 26.12.2026. glavno pokretanje je izvana: cron-job.org (posao „Domiva budilica cijena", 09:05–13:30 svakih pola
+# sata) zove https://domiva.hr/cron/cijene-budilica.php, a ta skripta GitHub API-jem (POST …/actions/workflows/
+# cijene.yml/dispatches, {"ref":"main"}) pokrene ovaj posao najviše dvaput na dan: od 09:05 i od 12:30. Ključ
+# (fine-grained, samo Actions na ovom repou, vrijedi do 26.12.2027.) je na serveru, izvan weba.
 # GitHub zakazane poslove pokreće 5–20 h kasnije, a iza ponoći ih korak „prije 9 h" preskoči (od 25.11. do
 # 25.12. 7 dana bez cijena) — zato su zakazana pokretanja ispod samo rezerva.
 name: Cijene
