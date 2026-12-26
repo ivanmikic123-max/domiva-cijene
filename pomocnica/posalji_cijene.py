@@ -260,7 +260,7 @@ def ucitaj_dan(db, lanac, mapa, koord):
                 # web dobiva jedno: pakiranje u g, ml ili kom (ili ništa, pa pogađa iz naziva).
                 try:
                     q, u = pakiranje(r.get("name"), r.get("net_quantity"), r.get("unit"),
-                                     r.get("price"), r.get("unit_price"))
+                                     r.get("price"), r.get("unit_price"), r.get("category_raw"))
                 except Exception:  # jedan čudan naziv ne smije srušiti slanje
                     q, u = None, None
                 meta[k] = json.dumps([r.get("ean"), r.get("name"), r.get("brand"), q,

@@ -63,6 +63,10 @@ _RASUTO = re.compile(
 _CESNJAK = re.compile(r"\b(č|c)e[sš]njak", re.IGNORECASE)
 _JAJA_ZAGRADA = re.compile(r"\bjaja\b.*\((\d{1,2})\)", re.IGNORECASE)
 GRAMA_PO_GLAVICI_CESNJAKA = 50
+# Rinfuza (na vagu) se prodaje na kg/l, a Studenac („RINFUZA SVINJETINA", „RINFUZA TELETINA") uz nju upisuje
+# cijenu po kg koja ne odgovara cijeni: SVINJSKI VRAT BK 5,69 € uz „2,28 €/kg" bio je 2,5 kg, TELEĆI BUT 3 kg,
+# pa je jelo ispadalo 2–4× jeftinije (pregled svih recepata 26.12.2026.) → 1 kg/l, osim kad naziv kaže količinu
+_RINFUZA = re.compile(r"rinfuz", re.IGNORECASE)
 NAJVECE_PAKIRANJE = 1_000_000   # g ili ml (1000 kg / 1000 l)
 
 
@@ -129,16 +133,19 @@ def _je_tekucina(naziv: str, u: str | None) -> bool:
 
 
 def pakiranje(naziv: str | None, q: float | None, u: str | None,
-              cijena: float | None, jedinicna: float | None) -> tuple[float | None, str | None]:
-    """(količina, 'g'|'ml'|'kom') ili (None, None); nemoguće veliko pakiranje (šifra, krivi upis) → (None, None)."""
-    kol, jed = _pakiranje(naziv, q, u, cijena, jedinicna)
+              cijena: float | None, jedinicna: float | None,
+              kategorija: str | None = None) -> tuple[float | None, str | None]:
+    """(količina, 'g'|'ml'|'kom') ili (None, None); nemoguće veliko pakiranje (šifra, krivi upis) → (None, None).
+    kategorija = kategorija lanca (category_raw), za rinfuzu."""
+    kol, jed = _pakiranje(naziv, q, u, cijena, jedinicna, kategorija)
     if kol is not None and kol > (NAJVECE_PAKIRANJE if jed != "kom" else 100_000):
         return None, None
     return kol, jed
 
 
 def _pakiranje(naziv: str | None, q: float | None, u: str | None,
-               cijena: float | None, jedinicna: float | None) -> tuple[float | None, str | None]:
+               cijena: float | None, jedinicna: float | None,
+               kategorija: str | None = None) -> tuple[float | None, str | None]:
     """
     (količina, 'g'|'ml'|'kom') ili (None, None).
     q/u = upisana neto količina i jedinica (g/kg/ml/l/kom ili None), cijena i jedinicna u eurima.
@@ -160,6 +167,11 @@ def _pakiranje(naziv: str | None, q: float | None, u: str | None,
     kom_naziv, izvor_kom = _komada(naziv)
     if q and u == "kom" and q >= 2 and abs(q - round(q)) < 1e-9 and kom_naziv == round(q):
         return float(round(q)), "kom"
+
+    # 0c. rinfuza bez količine u nazivu i bez upisane mase → 1 kg/l (vidi _RINFUZA)
+    if kategorija and _RINFUZA.search(kategorija) and not kand and not kom_naziv \
+            and not (q and q > 0 and u in ("g", "kg", "ml", "l")):
+        return 1000.0, ("ml" if _je_tekucina(naziv, u) else "g")
 
     # 0b. upisana količina u g/kg/ml/l koju potvrđuje cijena po kg/l, a naziv kaže drugo:
     #     staklenke (masline 700 g, upisano 340 g = ocijeđena masa — to se koristi u receptu).

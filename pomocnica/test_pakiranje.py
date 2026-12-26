@@ -56,6 +56,13 @@ SLUCAJEVI = [
     (("POVRĆE SVJEŽE LUK ŽUTI 4/1 RUKAVAC", None, "kom", 1.04, 1.04), (4000, "g")),
     (("PELENE AB MAXI PACK S6+48 PAMPERS", 48, "kom", 14.4, 0.3), (48, "kom")),
     (("CVJETAČA 2,5 ARDO DS 30-60", 0.4, "kom", 4.99, 2.0), (2495, "g")),
+    # Studenac rinfuza: cijena po kg koja ne odgovara cijeni → 1 kg (26.12.2026.)
+    (("SVINJSKI VRAT BK", None, "kg", 5.69, 2.28, "RINFUZA SVINJETINA"), (1000, "g")),
+    (("SVINJSKA KOLJENICA SK RFZ", None, None, 7.19, 1.80, "RINFUZA SVINJETINA"), (1000, "g")),
+    (("TELEĆI BUT BK RFZ", None, "kg", 18.99, 6.33, "RINFUZA TELETINA"), (1000, "g")),
+    (("ORAH JEZGRA RFZ 200G", None, None, 2.99, 14.95, "RINFUZA"), (200, "g")),     # naziv kaže količinu
+    (("ČEŠNJAK 10/1 RINFUZA", None, "kom", 4.49, 4.49, "RINFUZA POVRĆE"), (500, "g")),   # 10 glavica
+    (("SIR GAUDA 2,5", None, "kg", 11.58, 4.63), (2500, "g")),   # bez rinfuze omjer i dalje vrijedi
     (("Krastavac salatni komad", 0.25, "kom", 0.89, 0.89), (250, "g")),
     # na vagu
     (("BANANA", 1, "kg", 1.45, 1.45), (1000, "g")),
