@@ -1,0 +1,13 @@
+# PRIVREMENO (26.12.2026.): mjeri kasni li GitHub sa zakazanim poslovima i kad je repo javan.
+# Obrisati nakon mjerenja (zajedno s njegovim zapisima pokretanja).
+name: Test zakazivanja (privremeno)
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+permissions: {}
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "krenulo $(date -u +%H:%M:%S) UTC"
