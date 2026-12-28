@@ -27,6 +27,52 @@ SLUCAJEVI = [
     ("BADEM JEZGRA 200 G FARMERS SNACK", None, "badem"),
     ("RAJČICA CHERRY SNACK 250 g", None, "rajcica_cherry"),
     ("SJEMENKE SUNCOKRETA 50 g", "Sjemenke", "suncokretove_sjemenke"),
+    # 27.12.2026.: svinjske kožice nisu škampi; Eurospinove vrećice sjemena (barkod 8001553…) nisu povrće
+    ("SV.KOŽICE RFS PIK", None, None),
+    ("SV KOŽICE", None, None),
+    ("Kozice pacifičke 81-120", None, "skampi"),
+    ("MRKVA", "HRANA", None, "8001553801207"),
+    ("RUKOLA", "HRANA", None, "8001553801689"),
+    ("RUKOLA 125 g", None, "rukola", "3850000000001"),
+    # 27.12.2026.: hrana za pse Cesar bila je Teletina but, sol/patka „za kupanje" bile su hrana
+    ("CESAR 150 G TELETINA/PERAD", None, None),
+    ("Cesar 150g teletina/perad T", None, None),
+    ("HRANA ZA PSE TELETINA/PERAD 150 g CESAR", None, "hrana_za_pse_suha"),
+    ("NATURE DE MARSEILLE SOL ZA KUPANJE 35 G VANILLA CHERRY", None, None),
+    ("PATKA ZA KUPANJE 875275", None, None),
+    ("SPUŽVICA ZA KUPANJE 3/1", None, None),
+    ("SPUŽVICA ZA SUĐE 3/1", None, "spuzva_za_sudje"),
+    ("JAJA MINI U VRE ZEL/BIJ F4x6 cm 20/1", None, None),
+    ("JAJA - SET 6 KOM ŠARENI", None, None),
+    ("JAJA ZA OSLIKAVANJE 6 cm 6/1", None, None),
+    ("JAJA OVETTI LATTE 120g", None, None),
+    ("FM Mjerač za kuhanje jaja", None, None),
+    ("JAJA PASTERIZIRANA TEKUĆI ŽUMANJAK 1KG", None, None),
+    ("USKRS.JAJA 16 KOM SORT BOJA 6 CM", None, None),
+    ("JAJA ZA BOJANJE 6/1", None, None),
+    ("JAJA KL. A RAZ. M 10/1 GALA", None, "jaja"),
+    ("JAJA PLODINE L 10/1", None, "jaja"),
+    ("JAJA AGROKOKA M 10/1", None, "jaja"),
+    # 27.12.2026.: uz bananu su bili bomboni, napitak, sladoled, liker, biljka u tegli, sok i e-cigarete —
+    # lanac je liniju upisao kao marku („CHOCO BANANA", „MACHO", „VUSE"), pa je banana bila prva riječ
+    ("CHOCO BANANA 17 g KANDIT", "PAKIRANA HRANA I PIĆE", None, "marka:CHOCO BANANA"),
+    ("CHOCO BANANA 280 g KANDIT", None, None),
+    ("BANANA CHOCO 280g KANDIT", None, None),
+    ("LACTEL BANANA 4X125g DISKONT", "HRANA", None, "marka:Lactel"),
+    ("MACHO BANANA CRUNCH LEDO", "HRANA", None, "marka:MACHO"),
+    ("MARIE BRIZARD BANANA 25% 0.70 (6)", None, None),
+    ("Musa - banana u keramici 12 cm", None, None, "marka:Musa"),
+    ("PAGO BANANA 0.2(12)", None, None),
+    ("VUSE GO 1000 BANANA ICE 20 mg", None, None, "marka:VUSE"),
+    ("VUSE SP 1000 BANANA ICE 20 mg", None, None, "marka:VUSE"),
+    ("CHOCO JAGODA 17 g", None, None, "marka:CHOCO"),
+    ("18,14KG BANANA - KT KL I", None, "banana"),
+    ("KBio.Banana kg", "HRANA", "banana", "marka:KBio"),
+    ("BANANA kom", None, "banana"),
+    ("BANANE SNIŽENE", None, "banana"),
+    ("BANANA MINI 500 g", None, "banana"),
+    ("JAGODE 500 g", None, "jagoda"),
+    ("BOROVNICE 125 g", None, "borovnica"),
     # prosinac 2026.: popis za kupnju
     ("SMOKVA SUHA PREMIUM PERFECT DAY 400 G", None, None),
     ("MARELICA SUHA 300 grama", None, None),
@@ -228,6 +274,47 @@ SLUCAJEVI = [
     ("KAKAO PRAH 100 g", None, "kakao"),
     ("JOGURT JOGOBELLA ZOTT 150", None, None),
     ("JOGURT 2,8% 1 kg", None, "jogurt"),
+    # 27.12.2026. (Ivan: „u jelovniku imam maslinovo ulje, a spaja mi tunu u maslinovom ulju"): kad naziv počinje
+    # drugim sastojkom, ulje / sol / čokolada iza njega su samo dodatak; konzerva u ulju nije svježa riba
+    ("TUNA 6X80 G MASLINOVO ULJE RIO MARE", None, "tuna_konzerva"),
+    ("TUNA EVA 100G FILETI U MASLINOVO ULJE -30/1-", None, "tuna_konzerva"),
+    ("GRISSINI CLASSICO WITH OLIVE OIL 125 G AMOR DI PANE", None, "grisini"),
+    ("SKUSA FILETI MASLINOVO ULJE 105 G ADRIATIC QUEEN", None, None),
+    ("SARDINA 105 g BILJNO ULJE AQ", "RIBLJE KONZERVE-SARDINA", None),
+    ("700G FOCACCIA MASLINOVO ULJE", None, None),
+    ("HUMMUS BUČINE SJEMENKE 250g", None, "humus"),
+    ("MEDENJACI BIJELA COKOLADA 250 G LAMBERTZ", None, "medenjaci"),
+    ("1L ARO ED MASLINOVO ULJE", None, "maslinovo_ulje"),
+    ("Zvijezda maslinovo ulje", None, "maslinovo_ulje"),
+    ("RIO MARE TUNA MASLINOVO ULJE 3X80G/3X52G", None, "tuna_konzerva"),
+    ("TEMPO KAKAO ČAJNO PECIVO 61gr KREMA VANILIJA", None, "keksi"),
+    ("PRAŠAK ZA PUDING VANILIJA 40G", None, "puding_prah"),
+    ("MAST SVINJSKA S BUDGET 1 kg", None, "svinjska_mast"),
+    ("ULJE MASLINOVO EK. DJEVI. 100ml S PUMPICOM NAŠI DVORI", None, "maslinovo_ulje"),
+    #   ambalaža i čaše nisu ono što se u njih stavlja
+    ("BOCA MARASCA 750ML-HRVATSKO MASLINOVO ULJE", None, None),
+    ("BOCA ZA MASLINOVO ULJE 0,5L+ZATVARAČ FI 28", None, None),
+    ("ČAŠE SANDRA 450ML ZA CRNO VINO CRYSTALEX 6/1", None, None),
+    ("POSUDA ZA TEKUĆI SAPUN 350ml", None, None),
+    ("SET MLIJEKO I ŠEĆER BIJELI", None, None),
+    #   … ali ne kad je početak okus ili kratica, a ni za neprehranu
+    ("JANA BRESKVA 0,5 l PET LEDENI ČAJ", None, "ledeni_caj"),
+    ("Paprika salama / Zimska salama SK5", None, "salama"),
+    ("KOMPOT BRESKVA 410 G PODRAVKA", None, "kompot"),
+    ("MEĐ PILEĆI MIX FILE 600g PERUTNINA", None, "pileci_file"),
+    ("Balea Med deo sprej 75 ml", None, "dezodorans"),
+    ("COLGATE VODA ZA ISPIRANJE USTA 500 ML GREEN", None, "vodica_za_usta"),
+    ("S SALVETE BEŽ 20/1", None, "salvete"),
+    ("H S SAMPON 250 ML APPLE", None, "sampon"),
+    # „s okusom" nije obična namirnica — osim gdje je okus dio proizvoda i linije „Okusi Mediterana"
+    ("ULJE MASLINOVO S OKUSOM BIJELOG TARTUFA 100 ML ZIGANTE", None, None),
+    ("JOGURT DUKATOS OKUS KOKOS 150G", None, None),
+    ("ULJE MASLINOVO EXTRA DJEVICANSKO 1 L PLODINE OKUSI MEDITERAN", None, "maslinovo_ulje"),
+    ("BOMBONI S OKUSOM LIMUNA 27 g 24/1 ULTRA", None, "bomboni_tvrdi"),
+    ("ULJE MASLINOVO EXTRA DJEVICANSKO 250 ML CHILI FARCHIONI", None, None),
+    ("ULJE MASLINOVO - PAPRIKA 100 ML ZIGAN", None, None),
+    ("250ML MASLINOVO ULJE BIJ. TART", None, None),
+    ("ULJE MASLINOVO EXTRA DJEVICANSKO 250 ML S CESNJAKOM FARCHION", None, None),
 ]
 
 
@@ -237,9 +324,12 @@ def main():
     db = sqlite3.connect(":memory:", isolation_level=None)
     db.execute("CREATE TABLE proizvodi (lanac TEXT, k TEXT, meta TEXT, PRIMARY KEY (lanac, k))")
     db.execute("CREATE TABLE mapirano (lanac TEXT, k TEXT, PRIMARY KEY (lanac, k))")
-    for i, (naziv, kat, _) in enumerate(SLUCAJEVI):
+    for i, (naziv, kat, _, *ostalo) in enumerate(SLUCAJEVI):
+        # dodatno: barkod (same znamenke) i/ili „marka:…" (marka kako je lanac šalje)
+        ean = next((x for x in ostalo if x.isdigit()), None)
+        marka = next((x[6:] for x in ostalo if x.startswith("marka:")), None)
         db.execute("INSERT INTO proizvodi VALUES ('t', ?, ?)",
-                   (str(i), json.dumps([None, naziv, None, None, None, kat], ensure_ascii=False)))
+                   (str(i), json.dumps([ean, naziv, marka, None, None, kat], ensure_ascii=False)))
     ops = []
 
     class Srv:
@@ -252,7 +342,7 @@ def main():
     pc.upari(db, Srv(), [])
     dobiveno = {int(o["k"]): (o["s"] if o["c"] >= 0.85 else None) for o in ops}  # „pregled" se ne koristi
     krivo = 0
-    for i, (naziv, _, ocekivano) in enumerate(SLUCAJEVI):
+    for i, (naziv, _, ocekivano, *_) in enumerate(SLUCAJEVI):
         d = dobiveno.get(i)
         if d != ocekivano:
             krivo += 1

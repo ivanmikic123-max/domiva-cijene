@@ -50,10 +50,22 @@ _NEHRANA_NAZIV = _r(
     # hrana za ljubimce po marki („WHISKAS SM JANJETINA 300G" bio je Janjeći but), ukras za auto
     # („FELIX" je i kečap/majoneza/senf, „FELIX SOLIS" pjenušac — zato samo linije hrane za mačke)
     r"\bwhiskas\b", r"\bkitekat\b", r"\bfriskies\b", r"\bpedigree\b", r"\bsheba\b", r"\bpurina\b",
+    r"\bcesar\b",   # „CESAR 150 G TELETINA/PERAD" (hrana za pse) bio je Teletina but (27.12.); OPG Cesarec ostaje
+    r"\bza kupanje\b",   # „sol za kupanje" (Plodine) bila je sol (27.12.)
     r"\bchappi\b", r"\bfrolic\b", r"\bdreamies\b", r"\bvitakraft\b", r"\bbozita\b", r"\banimonda\b",
     r"\bfelix (?:\d+\s*g\s+)?(?:sensations?|play|party|agail|fantastic|crispies|soup|tasty)",
     r"\bza auto\b", r"\bsadnic",   # „HOBOTNICA DEK.ZA AUTO 20 CM", „SADNICA NEKTARINE" („DEK" Dr. Oetker je ukras za kolač)
 )
+# Vrećice sjemena po barkodu proizvođača: Eurospin ih prodaje s golim nazivom biljke („MRKVA", „RUKOLA",
+# „TIKVICA", „PERŠIN", „MAĆUHICA", „CINIJA" — svaka 0,59 €), pa su ispadale povrće od 0,59 €/kg (27.12.2026.).
+SJEMENJE_EAN = ("8001553",)
+
+
+def je_sjemenje(ean) -> bool:
+    e = str(ean or "")
+    return any(e.startswith(p) for p in SJEMENJE_EAN)
+
+
 # Mjere predmeta („14x5 cm") — ali „TORTILLA 8X20cm 320 g" je hrana (8 komada promjera 20 cm).
 _MJERE = re.compile(r"\b\d+(?:[.,]\d+)?\s*x\s*\d+(?:[.,]\d+)?\s*cm(?![a-z])")
 _TEZINA = re.compile(r"\d\s*(g|gr|kg|ml|l|dl|cl)\b")
@@ -127,6 +139,20 @@ _VRSTA_IZUZECI = _r(r"\bmoj kolacic\b", r"\bla bomba\b", r"\bbez arom", r"\bprir
 _ZACINJENO = _r(r"\bzacinj", r"\bzacinsk", r"\bzacinim", r"\bzacinom", r"\bzacin\b", r"\barom")
 BEZ_PRAVILA_ZACINA = {"zacini", "svjeze-zacinsko-bilje", "kava-caj", "alkoholna-pica", "slane-grickalice",
                       "sokovi", "voda", "hrana-za-bebe", "umaci-dodaci"}
+# „s okusom" nije obična namirnica (Ivan 27.12.2026.): „MASLINOVO ULJE S OKUSOM TARTUFA", „JOGURT OKUS KOKOS",
+# „MLIJEKO FIT OKUS VANILIJA", „KUKURUZNE PAHULJICE S OKUSOM KAKAA". Ne vrijedi gdje je okus dio proizvoda
+# (bomboni, keksi, sladoled, puding, peciva) ni za liniju „OKUSI MEDITERANA" (Plodine).
+_OKUS = _r(r"\bokus(?!i mediteran)")
+# Ulje s dodatkom (začinsko ulje): „ULJE MASLINOVO … S ČEŠNJAKOM / S BOSILJKOM", „MASLINOVO ULJE CRNI TARTUF"
+# — ne „S PUMPICOM", ni Sparova marka „S BUDGET".
+_ULJE_S_DODATKOM = _r(r"\btartuf", r"\btart\b", r"\b(?:chili|cili|peperonc[a-z]*|paprik[a-z]*)\b",
+                      r"\bsa? (?:cesnjak|bosiljk|ruzmarin|limun|cili|chili|ljut|papri|origan|timijan|kadulj|zacin)")
+# Ambalaža na početku naziva je proizvod sama za sebe: „BOCA MARASCA 750ML-HRVATSKO MASLINOVO ULJE" (prazna boca),
+# „POSUDA ZA TEKUĆI SAPUN", „POSUDA ACRYL 28X28X5 MESN FETA SIR", a set dvaju sastojaka je posuđe ili poklon
+# („SET MLIJEKO I ŠEĆER", „SET ZA ULJE I OCAT") (Ivan 27.12.2026.). Vrijedi i za neprehranu.
+_SPREMNIK = _r(r"^\W*(?:\d[\d,.]*\s*[a-z]*\s+)?(?:boc[ae]|bocic[ae]|posud[a-z]*|dozator[a-z]*|cas[ae]|casic[ae])\b",
+               r"^\W*set\s+(?:za\s+)?[a-z]+\s+i\s+[a-z]+")
+BEZ_PRAVILA_OKUSA = BEZ_PRAVILA_ZACINA | {"cokolada-bomboni", "keksi", "sladoled", "brasna-i-smjese", "peciva"}
 
 # Riječi koje za pojedini sastojak znače drugi proizvod iste marke („PAPRIKA SLATKA VEGETA MAESTRO"
 # je mljevena paprika, „VEGETA GRILL MARINADA" je marinada, ni jedno nije Vegeta).
@@ -147,7 +173,17 @@ _ISKLJUCENJA = {
                          r"kakao|shea|karite|kokos[a-z]*|sezam[a-z]*|tahini|peanut|baklav[a-z]*|kesten[a-z]*|"
                          r"toast|tost|kukuruz[a-z]*|chio|kokic[a-z]*|tartuf[a-z]*|madeleine|protein[a-z]*|karam[a-z]*|"
                          r"light|tricetvrt[a-z]*)\b"),
+    # „SV.KOŽICE RFS PIK" su svinjske kožice (kožice → kozice bez kvačica), ne škampi
+    "skampi": re.compile(r"\b(sv\b\W*kozic[a-z]*|svinj[a-z]*)"),
     "papirnate_maramice": re.compile(r"\b(vl|vlazn[a-z]*|mokr[a-z]*|baby|bebe|intim[a-z]*|kamilic[a-z]*)\b"),
+    # „SPUŽVICA ZA KUPANJE" je za tijelo, ne za suđe (27.12.2026.)
+    "spuzva_za_sudje": re.compile(r"\b(za kupanje|za tijelo|za lice|za sminku|kupaonsk[a-z]*)\b"),
+    # jaja u receptu su prava jaja; ukrasna („SET 6 KOM ŠARENI", „ZA OSLIKAVANJE 6 cm", „PVC", „VISEĆA 3D", „MINI U VREĆ.
+    # F4x6 cm"), čokoladna („OVETTI", „LINDOR", „BUNNY STAR"), tekuća/pasterizirana i „Mjerač za kuhanje jaja" nisu (27.12.2026.)
+    # („ZA BOJANJE 6/1" 0,90 € su ukrasna)
+    "jaja": re.compile(r"(\b(?:set|saren[a-z]*|veseli|visebojni|oslikavanj[a-z]*|pvc|visec[a-z]*|3d|mjerac|"
+                       r"uskr[a-z]*|cokol[a-z]*|ovetti|lindor|golden|plisanac|bunny|asorted|assortiti|mini[a-z]*|ukv|"
+                       r"tekuc[a-z]*|zumanjak|pasteriz[a-z]*|plastic[a-z]*|zecev[a-z]*|sort[a-z]*|boj[a-z]*)\b|\d\s*cm\b)"),
     # rum za kolače je pravi rum; „RUM COLA", „RUM CREAM", „RUM KOKOS" (bomboni/liker), „RUM ŠEĆER" (aroma) nisu
     "rum": re.compile(r"\b(cola|coca|mix|cream|krem[a-z]*|punch|kokos[a-z]*|wafers?|bar|kugl[a-z]*|draz[a-z]*|stangl[a-z]*|"
                       r"sec[a-z]*|arom[a-z]*|cok[a-z]*|choco[a-z]*|praline|bombon[a-z]*|desert[a-z]*|malibu)\b"),   # Malibu je liker
@@ -205,11 +241,17 @@ _PICE_OD_VOCA = re.compile(
     r"vod[aeiu]|mineraln[a-z]*|stakl[a-z]*|slim|ravni|cep|limenk[a-z]*|tea|caj[a-z]*|tonic|schweppes|fanta|sprite|cola|"
     r"nektar(?!in)[a-z]*|napit[a-z]*|sok(?:a|u|om|ovi|ova)?|smoothie|0[.,]\d+(?!\d|\s*(?:kg|g)\b))(?![a-z])")
 # („STUDENA" je voda, „VOĆARNA STUDENAC" je trgovina; „NEKTARINA" nije nektar; „NARANČA ZA SOKOVNIK" je naranča)
+# Voće kao okus slatkiša, sladoleda ili napitka, e-cigareta i biljka u tegli: kad lanac liniju upiše kao marku
+# („CHOCO BANANA" Tommy, „MACHO" Ledo, „VUSE", „Musa"), voće ispadne prva riječ naziva i par bude „siguran" (27.12.2026.)
+_SLATKO_OD_VOCA = re.compile(
+    r"\b(choco|coko|cok|cokolad[a-z]*|krem[a-z]*|kakao|sladoled[a-z]*|crunch|zvak[a-z]*|guma|bombon[a-z]*|puding[a-z]*|"
+    r"liker[a-z]*|vuse|ice|\d+\s*mg|keramik[a-z]*|tegl[a-z]*|lonc[a-z]*|macho|lactel|musa|split)(?![a-z])")
+_VOCE_NIJE = re.compile(f"(?:{_PICE_OD_VOCA.pattern})|(?:{_SLATKO_OD_VOCA.pattern})")
 for _kod in ("ananas", "aronija", "banana", "borovnica", "breskva", "dinja", "dunja", "grejp", "grozde", "jabuka_zelena",
              "jagoda", "kivi", "klementina", "kruska", "kupina", "limeta", "lubenica", "malina", "mandarina", "mango",
              "marelica", "nar", "naranca", "nektarina", "ogrozd", "papaja", "pomelo", "ribiz", "sljiva", "smokva",
              "tresnja", "visnja"):
-    _ISKLJUCENJA.setdefault(_kod, _PICE_OD_VOCA)
+    _ISKLJUCENJA.setdefault(_kod, _VOCE_NIJE)
 
 # --- 3. Svježe voće, povrće i bilje: prerađeni oblik ------------------------------------------
 # „PAPRIKA ZAČIN 100 G", „ČEŠNJAK GRANULAT", „RAJČICA KONCENTRAT", „PAPRIKA FILET", „BANANA CHIPS".
@@ -272,10 +314,10 @@ _RIBA_PRERADJENO = _r(
 )
 
 # Svježa riba i plodovi mora: ni dimljeno, ni u ulju / konzervi, ni u tijestu („DAGNJE DIMLJ. U ULJU",
-# „Kozice u hrskavom tijestu"). Inćuni, tuna u konzervi i bakalar se tako i prodaju (recepti sa skušom i srdelama traže svježe).
+# „SKUSA FILETI MASLINOVO ULJE 105 G" (Ivan 27.12.2026.), „Kozice u hrskavom tijestu"). Inćuni, tuna u konzervi i bakalar se tako i prodaju (recepti sa skušom i srdelama traže svježe).
 RIBA_SVJEZA = {"oslic_file", "losos_file", "lignje", "skampi", "brancin", "orada", "tuna_svjeza", "dagnje", "sipa",
                "hobotnica", "pastrva", "som", "saran", "skusa", "srdela"}
-_RIBA_NIJE_SVJEZA = _r(r"\bdimlj", r"\bdim\b", r"\bu ulju\b", r"\bulju\b", r"\bkonzerv", r"\blimenk", r"\btijest",
+_RIBA_NIJE_SVJEZA = _r(r"\bdimlj", r"\bdim\b", r"\bu ulju\b", r"\bulju\b", r"\bulje\b", r"\bkonzerv", r"\blimenk", r"\btijest",
                        r"\bhrskav", r"\bmarinir", r"\bsalamur", r"\bporcij")
 
 # --- 5. Općeniti alias, a naziv ima riječ užeg srodnog sastojka -------------------------------
@@ -489,9 +531,12 @@ def odbij(naziv, alias, kat_sastojka=None, kat_lanca=None, kod=None):
         return None
     if kod in _ISKLJUCENJA:
         m = _ISKLJUCENJA[kod].search(naziv)
-        if m:
-            return f"drugi proizvod iste marke („{m.group(1)}\")"
+        if m:   # spojena pravila (_VOCE_NIJE) imaju više skupina: riječ je u onoj koja je pogodila
+            return f"drugi proizvod iste marke („{next((g for g in m.groups() if g), m.group(0))}\")"
     kl = (kat_lanca or "").lower().translate(str.maketrans("čćšžđ", "ccszd"))
+    r = _izvan_aliasa(_SPREMNIK, naziv, alias)
+    if r:
+        return f"ambalaža („{r}\")"
     if kat_sastojka in NEPREHRANA:
         return None
     # 1. nije hrana
@@ -512,6 +557,14 @@ def odbij(naziv, alias, kat_sastojka=None, kat_lanca=None, kod=None):
         r = _izvan_aliasa(_ZACINJENO, naziv, alias, True)
         if r:
             return f"začinjeno / s aromom („{r}\")"
+    if kat_sastojka not in BEZ_PRAVILA_OKUSA:
+        r = _izvan_aliasa(_OKUS, naziv, alias, True)
+        if r:
+            return f"s okusom („{r}\")"
+    if kat_sastojka == "ulja-masti":
+        r = _izvan_aliasa(_ULJE_S_DODATKOM, naziv, alias)
+        if r:
+            return f"ulje s dodatkom („{r}\")"
     # 3. svježe voće i povrće
     if kat_sastojka in SVJEZE:
         if _SUHO_VOCE.search(alias):

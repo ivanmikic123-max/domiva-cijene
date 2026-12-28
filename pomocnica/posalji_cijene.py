@@ -36,10 +36,11 @@ import urllib.request
 from decimal import Decimal, ROUND_HALF_UP
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pakiranje import pakiranje  # noqa: E402  (pakiranje u g / ml / kom, vidi pakiranje.py)
+from pakiranje import pakiranje, pravilo_cijene, faktor_retka  # noqa: E402  (pakiranje u g / ml / kom, vidi pakiranje.py)
 from grupiranje import Grupiranje, kljuc_eana  # noqa: E402  (isti proizvod u svim lancima, vidi grupiranje.py)
 from pravila_uparivanja import (odbij, srodni_sastojci, uzi_sastojak, preradjeni_parovi, preradjeni_za,  # noqa: E402
-                                 ista_kategorija, istovrsni_za, po_masnoci, bez_glutena)  # noqa: E402  (kad alias ipak nije taj sastojak)
+                                 ista_kategorija, istovrsni_za, po_masnoci, bez_glutena, je_sjemenje,  # noqa: E402  (kad alias ipak nije taj sastojak)
+                                 NEPREHRANA, SVJEZE)  # noqa: E402
 
 OVDJE = os.path.dirname(os.path.abspath(__file__))
 ALATI = os.path.dirname(OVDJE)                       # ~/domiva/alati
@@ -71,6 +72,22 @@ def centi(v):
         return None
     try:
         c = int((Decimal(str(v)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except Exception:
+        return None
+    return c if c > 0 else None
+
+
+def faktor_iz_mete(m):
+    """Faktor cijene zapisan u metapodacima proizvoda (7. element, vidi ucitaj_dan) ili None."""
+    return m[6] if len(m) > 6 else None
+
+
+def centi_puta(v, faktor):
+    """Kao centi(), ali cijena pomnožena faktorom (cijena po kg/l/komadu → cijena pakiranja, pakiranje.py)."""
+    if v is None or v == "":
+        return None
+    try:
+        c = int((Decimal(str(v)) * Decimal(str(faktor)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     except Exception:
         return None
     return c if c > 0 else None
@@ -246,32 +263,56 @@ def ucitaj_dan(db, lanac, mapa, koord):
     cijene_put = os.path.join(mapa, "prices.ndjson.gz")
     n = 0
     meta = {}
+    pravila = {}   # k → pravilo_cijene ili None (cijena po kg/l/komadu umjesto cijene pakiranja, pakiranje.py)
     redovi = []
     with gzip.open(cijene_put, "rt", encoding="utf-8") as f:
         for red in f:
             r = json.loads(red)
             s, k, p = r.get("store_code"), r.get("external_code"), centi(r.get("price"))
-            if not s or not k or p is None:
+            # 0,01 € je oznaka artikla koji se ne prodaje; web ga briše (pomObrisiLazneCijene), pa ga ni stanje
+            # ne smije imati — inače se broj cijena nikad ne slaže i svaki dan ide puni uvoz (27.12.: 2 h umjesto ~1)
+            if not s or not k or p is None or p <= 1:
                 continue
-            redovi.append((s, k, p, centi(r.get("special_price")), centi(r.get("unit_price")),
-                           centi(r.get("best_price_30")), centi(r.get("anchor_price"))))
             if k not in meta:
                 # Lanci upisuju količinu svaki na svoj način (0,2 „kom" = 200 g, „1 l" = 1 kom, ništa…);
                 # web dobiva jedno: pakiranje u g, ml ili kom (ili ništa, pa pogađa iz naziva).
                 try:
                     q, u = pakiranje(r.get("name"), r.get("net_quantity"), r.get("unit"),
-                                     r.get("price"), r.get("unit_price"), r.get("category_raw"))
+                                     r.get("price"), r.get("unit_price"), r.get("category_raw"), lanac)
                 except Exception:  # jedan čudan naziv ne smije srušiti slanje
                     q, u = None, None
-                meta[k] = json.dumps([r.get("ean"), r.get("name"), r.get("brand"), q,
-                                      u if u in JEDINICE else None, r.get("category_raw")], ensure_ascii=False)
+                try:
+                    pravila[k] = pravilo_cijene(r.get("name"), lanac, q, u, r.get("unit"))
+                except Exception:
+                    pravila[k] = None
+                meta[k] = [r.get("ean"), r.get("name"), r.get("brand"), q, u if u in JEDINICE else None, r.get("category_raw")]
+            # „MASLAC 250g GASTRO" 9,82 € je cijena po kg → 2,46 €; „JAJA … 10/1" 0,14 € je jedno jaje → 1,40 €.
+            # Akcijska, najniža u 30 dana i sidrena su u istoj mjeri; cijena po jedinici ostaje.
+            fk = faktor_retka(pravila[k], r.get("price"), r.get("unit_price")) if pravila[k] else 1.0
+            if fk == 1.0:
+                sp = centi(r.get("special_price"))
+                red_c = (s, k, p, sp, centi(r.get("unit_price")), centi(r.get("best_price_30")), centi(r.get("anchor_price")))
+            else:
+                p = centi_puta(r.get("price"), fk)
+                if p is None or p <= 1:
+                    continue
+                if len(meta[k]) == 6:
+                    # 7. element = faktor (ijedna cijena proizvoda preračunata); kad se promijeni, web briše staru
+                    # povijest cijena proizvoda (obradi_lanac, „h": 2) jer je bila u drugoj mjeri
+                    meta[k].append(round(fk, 4))
+                sp = centi_puta(r.get("special_price"), fk)
+                red_c = (s, k, p, sp, centi(r.get("unit_price")), centi_puta(r.get("best_price_30"), fk),
+                         centi_puta(r.get("anchor_price"), fk))
+            if sp is not None and sp <= 1:   # akcijska 0,01 € web također briše
+                red_c = red_c[:3] + (None,) + red_c[4:]
+            redovi.append(red_c)
             if len(redovi) >= 50000:
                 db.executemany("INSERT OR REPLACE INTO t_c VALUES (?,?,?,?,?,?,?)", redovi)
                 n += len(redovi)
                 redovi = []
     db.executemany("INSERT OR REPLACE INTO t_c VALUES (?,?,?,?,?,?,?)", redovi)
     n += len(redovi)
-    db.executemany("INSERT INTO t_p VALUES (?,?)", meta.items())
+    db.executemany("INSERT INTO t_p VALUES (?,?)", ((k, json.dumps(m, ensure_ascii=False)) for k, m in meta.items()))
 
     poslovnice_put = os.path.join(mapa, "stores.ndjson.gz")
     if os.path.exists(poslovnice_put):
@@ -357,6 +398,12 @@ def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi, grupiranje=None):
             puni = True
 
         ops = []
+        # Faktori cijena od jučer (vidi ucitaj_dan) — pamte se i kad puni uvoz briše lokalno stanje
+        stari_faktori = {}
+        for k, m in db.execute("SELECT k, meta FROM proizvodi WHERE lanac = ? AND meta LIKE '%,%,%,%,%,%,%'", (lanac,)):
+            f = faktor_iz_mete(json.loads(m))
+            if f is not None:
+                stari_faktori[k] = f
         if puni:
             db.execute("DELETE FROM cijene WHERE lanac = ?", (lanac,))
             db.execute("DELETE FROM proizvodi WHERE lanac = ?", (lanac,))
@@ -406,7 +453,8 @@ def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi, grupiranje=None):
             cij = json.dumps([mn, uob, mx])
             saz = json.dumps([mn, uob, mx, sid, bp])
             st = stari.get(k)
-            e, naz, b, q, u, c = json.loads(m)
+            mm = json.loads(m)
+            e, naz, b, q, u, c = mm[:6]
             # Grupa (isti proizvod u drugim lancima) i gramaža po većini lanaca kad je vlastita očito kriva
             gr = None
             if grupiranje is not None:
@@ -423,6 +471,9 @@ def obradi_lanac(db, srv, lanac, datum, puni, koord, statusi, grupiranje=None):
                 o["g"] = kljuc_eana(e)   # grupiranje nije uspjelo: barem isti EAN
             if not st or st[2] != cij:
                 o["h"] = 1
+            # cijena se od danas množi drukčije (npr. po kg → pakiranje): stara povijest na webu je u drugoj mjeri
+            if faktor_iz_mete(mm) != stari_faktori.get(k):
+                o["h"] = 2
             p_ops.append(o)
             db.execute("INSERT OR REPLACE INTO proizvodi VALUES (?,?,?,?,?)", (lanac, k, m, saz, cij))
         nestali = [k for k in stari if k not in imaju_cijenu]
@@ -483,7 +534,7 @@ POUZDANOST_PREGLED = 0.7   # jednorječni alias usred naziva („TORTINA MLIJEKO
 VRSTE_CIJELE = set("sok caj gel pas psi pse bar ice tea jog guma zele deo vino pivo".split())
 VRSTE_POCETCI = tuple("""
 nekta napit sirup cedevit limunad cider liker rakij gazir energ smooth milksh
-vafl vafel keks kolac torta kroas crois krafn muffin biskv strudl sendv pecivo peciv
+vafl vafel keks kolac torta kroas crois krafn muffin biskv strudl sendv pecivo peciv focac fokac
 bomb lizal zvak karamel cokol plocic prali deser pudin rolad
 sladol krem namaz jogur kefir musli pahulj zitar kasic
 grick cips smoki kokic stapi kreke slanc
@@ -556,6 +607,15 @@ _KRATKA_NE = re.compile(r"\b(s|sa|i|u)\s+(?!ulju|ulje|vlastit|salamur|rasolu|sok
                         r"\brebric|\brebarc|\bkobas|\bslanin", re.ASCII)
 
 
+# Alias odmah iza „u/sa/za/with/in/con" (a ispred je prava riječ) je medij, dodatak ili namjena, ne proizvod:
+# „FILETI U MASLINOVO ULJE", „GRISSINI CLASSICO WITH OLIVE OIL", „BOCA ZA MASLINOVO ULJE" (Ivan 27.12.2026.:
+# tuna nije maslinovo ulje). Bez „s": „S SALVETE" (Sparova marka), „H S ŠAMPON" (H&S).
+_MEDIJ_ISPRED = re.compile(r"[a-z]{3,}.*(?<![a-z0-9])(?:u|sa|za|with|in|con)\s+$", re.ASCII)
+_PRAH_ZA = re.compile(r"\b(?:prasak|prasek|prah)\s+za\s+$", re.ASCII)   # „PRAŠAK ZA PUDING" je puding u prahu
+# Kategorije glavnog sastojka koje na početku naziva znače okus ili osnovu, a ne proizvod (glava_drugog).
+GLAVA_NIJE = SVJEZE | {"zacini", "mahunarke"}
+
+
 # Riječi koje smiju stajati ispred kratkog aliasa: „ZAČIN KUMIN 20 G", „Šafram Kumin cijeli", „Kotany Kumin".
 _PREFIKSI_KRATKE = {"zacin", "zac", "zacini", "bio", "eko", "kotanyi", "kotany", "safram", "safra", "nadalina",
                     "derma", "podravka", "vegeta", "maestro", "hod", "natura", "ostmann", "aleva", "luxor", "spar",
@@ -623,6 +683,12 @@ def upari(db, srv, lanci):
     fraze.sort(key=lambda f: (-len(f[0]), f[1]))  # najdulji (najspecifičniji) prvi
     # Jednorječni aliasi → kod: „MLIJEKO FIT ČOKOLADA" sadrži i riječ drugog sastojka (okus).
     jednorjecni = {n: k for n, k in tocni.items() if " " not in n and len(n) >= 4}
+    # Aliasi po prvoj riječi — glavna (prva) riječ naziva može biti drugi sastojak (glava_drugog).
+    po_prvoj = {}
+    for n_, k_ in tocni.items():
+        po_prvoj.setdefault(n_.split(" ")[0], []).append((n_, k_))
+    for v_ in po_prvoj.values():
+        v_.sort(key=lambda x: -len(x[0]))
 
     upit = "SELECT p.lanac, p.k, p.meta FROM proizvodi p LEFT JOIN mapirano m ON m.lanac = p.lanac AND m.k = p.k WHERE m.k IS NULL"
     if lanci:
@@ -633,8 +699,12 @@ def upari(db, srv, lanci):
         return
     nazivi = []      # (lanac, k, norm, norm_upar, kategorija lanca)
     indeks = {}      # riječ → skup indeksa u `nazivi`
+    sjemenje = []    # vrećice sjemena („MRKVA" 0,59 €) nisu sastojak; pamte se kao pregledane
     for lanac, k, meta in redovi:
         m = json.loads(meta)
+        if je_sjemenje(m[0]):
+            sjemenje.append((lanac, k))
+            continue
         naziv = m[1] or ""
         n = normaliziraj(naziv)
         nazivi.append((lanac, k, n, normaliziraj_za_uparivanje(naziv), m[5] if len(m) > 5 else None,
@@ -669,12 +739,62 @@ def upari(db, srv, lanci):
             z, pouzdano = None, False   # „220G DORINA ČOK EXTRA MLIJEKO" nije Čokoladno mlijeko
         return r, z, pouzdano
 
+    def glava_drugog(i, kod, pocetak):
+        """Naziv počinje drugim sastojkom iz druge kategorije, a pronađeni alias dolazi tek iza njega:
+        „TUNA 6X80 G MASLINOVO ULJE" je tuna, „SARDINA 105 g MASLINOVO ULJE" srdela, „GRISSINI CLASSICO
+        WITH OLIVE OIL" grisini, „KOMPOT BRESKVA" kompot — ulje i breskva su samo medij, dodatak ili okus
+        (Ivan 27.12.2026.). Vraća (alias, kod, gdje počinje) tog sastojka ili None.
+        Ne broji se: riječ kraća od 4 slova ili kratica s točkom („MEĐ PILEĆI", „MED.KR."), ni voće, povrće,
+        začin ili mahunarka na početku — to je okus ili osnova („PAPRIKA SALAMA", „BRESKVA … LEDENI ČAJ",
+        „SOJA VRHNJE ZA KUHANJE")."""
+        n = nazivi[i][2]
+        g0 = _pocetak_bez_marke(n, nazivi[i][5])
+        if g0 is None or g0 >= pocetak:
+            return None
+        # prvi sastojak u nazivu prije aliasa — i iza marke koju lanac ne šalje („RIO MARE TUNA MASLINOVO ULJE")
+        for w in re.finditer(r"(?<![a-z0-9])[a-z]{4,}", n[:pocetak]):
+            if w.start() < g0:
+                continue
+            g = w.start()
+            if re.search(r"\bza\s+$", n[:g]):
+                return None     # „SET ZA MLIJEKO I ŠEĆER": namjena, ne glavni proizvod
+            for a, k2 in po_prvoj.get(w.group(0), ()):
+                kraj = g + len(a)
+                if kraj <= pocetak and n.startswith(a, g) and not re.match(r"[a-z0-9.]", n[kraj:kraj + 1]):
+                    if (k2 != kod and kategorija.get(k2) != kategorija.get(kod) and kategorija.get(k2) not in GLAVA_NIJE
+                            and not (a in kratke and _KRATKA_NE.search(n))):
+                        return a, k2, g
+                    return None
+        return None
+
     pogodak = {}     # indeks → (kod, pouzdanost, izvor, razlog)
 
-    def stavi(i, kod, norm, c, izvor, razlog):
+    def stavi(i, kod, norm, c, izvor, razlog, pocetak=None):
         """Pogodak nakon pravila_uparivanja.py: odbijen ostaje slobodan (kraći alias drugog sastojka
-        ga još može uhvatiti), a proizvod užeg srodnog sastojka ide tom sastojku. True = postavljen."""
+        ga još može uhvatiti), a proizvod užeg srodnog sastojka ide tom sastojku. True = postavljen.
+        pocetak = gdje je alias u nazivu. Kad je alias samo dodatak, proizvod ide sastojku kojim naziv počinje
+        (glava_drugog: „TUNA … MASLINOVO ULJE" → tuna; uz još jedan sastojak iza njega „GRISSINI … I SEZAM"
+        samo pregled, kao jednorječni alias), a uz medij „u/sa/with" bez takvog sastojka ostaje slobodan."""
         o = odbijeno(i, kod, norm)
+        # Samo hrana („COLGATE VODA ZA ISPIRANJE USTA" nije voda). Kad je pronađeni alias sam vrsta proizvoda,
+        # to je on, ne dodatak: „KAKAO KREM NAMAZ" je namaz, „TORTILLA ČIPS" čips, „TEMPO KAKAO ČAJNO PECIVO" keks
+        # — osim čokolade i vina, koji su često samo preljev ili osnova („MEDENJACI BIJELA ČOKOLADA",
+        # „OCAT VIN CRNO VINO", „SALAMA-CRNO VINO").
+        if (o is None and pocetak is not None and kategorija.get(kod) not in NEPREHRANA
+                and not any(vrsta_rijeci(r) not in (None, "cokol", "vino") for r in norm.split())):
+            g = glava_drugog(i, kod, pocetak)
+            if g:
+                # glavni sastojak (ili njegov prerađeni oblik), nikad pouzdanije od samog pogotka; kad ga njegova
+                # pravila odbiju („SKUŠA FILETI MASLINOVO ULJE" nije svježa skuša), proizvod ostaje bez sastojka
+                a, k2, od = g
+                tudi = [r for r in re.findall(r"[a-z]+", nazivi[i][2][od + len(a):])
+                        if r not in norm.split() and (jednorjecni.get(r, k2) != k2 or r in KOZMETIKA_OKUS)]
+                okus = " " not in a and bool(tudi)
+                return stavi(i, k2, a, min(c, POUZDANOST_PREGLED if okus else POUZDANOST_FRAZE), izvor,
+                             f"Naziv počinje s „{a}\", a „{norm}\" je samo dodatak."
+                             + (f" Uz „{a}\" stoji i „{tudi[0]}\" — možda je okus." if okus else ""))
+            if _MEDIJ_ISPRED.search(nazivi[i][2][:pocetak]) and not _PRAH_ZA.search(nazivi[i][2][:pocetak]):
+                return False
         if o is None:
             k2 = po_masnoci(nazivi[i][2], kod, jedinica)
             k2 = bez_glutena(nazivi[i][2], nazivi[i][5], k2, kategorija.get(k2), jedinica)
@@ -714,21 +834,21 @@ def upari(db, srv, lanci):
                                 if jednorjecni.get(r, kod) != kod or r in KOZMETIKA_OKUS]
                         if tudi:
                             stavi(i, kod, norm, POUZDANOST_PREGLED, "fraza",
-                                          f"Uz „{norm}\" stoji i „{tudi[0]}\" — možda je okus.")
+                                          f"Uz „{norm}\" stoji i „{tudi[0]}\" — možda je okus.", m.start())
                             continue
                         if jedinica.get(kod) == "ml" and _TEZINA.search(n):
                             stavi(i, kod, norm, POUZDANOST_PREGLED, "fraza",
-                                          f"„{norm}\" se mjeri u ml, a proizvod u gramima — provjeri.")
+                                          f"„{norm}\" se mjeri u ml, a proizvod u gramima — provjeri.", m.start())
                             continue
                         if _pocetak_bez_marke(n, nazivi[i][5], norm) != m.start():
                             stavi(i, kod, norm, POUZDANOST_PREGLED, "fraza",
-                                          f"Riječ „{norm}\" nije na početku naziva — provjeri.")
+                                          f"Riječ „{norm}\" nije na početku naziva — provjeri.", m.start())
                             continue
-                    stavi(i, kod, norm, POUZDANOST_FRAZE, "fraza", f"Naziv sadrži frazu „{norm}\".")
+                    stavi(i, kod, norm, POUZDANOST_FRAZE, "fraza", f"Naziv sadrži frazu „{norm}\".", m.start())
             elif sve_rijeci:
                 prva = min(n.find(r) for r in rijeci)
                 if not je_okus(n, prva, skup_rijeci):
-                    stavi(i, kod, norm, POUZDANOST_FRAZE, "rijeci", f"Naziv sadrži sve riječi „{norm}\".")
+                    stavi(i, kod, norm, POUZDANOST_FRAZE, "rijeci", f"Naziv sadrži sve riječi „{norm}\".", prva)
 
     ops = [{"l": nazivi[i][0], "k": nazivi[i][1], "s": kod, "c": c, "i": izvor, "r": razlog}
            for i, (kod, c, izvor, razlog) in pogodak.items()]
@@ -740,7 +860,7 @@ def upari(db, srv, lanci):
     # Sve pregledane proizvode bilježimo — i one bez pogotka; novi alias iz admina
     # ponovno otvara pregled (vidi --ponovi-uparivanje).
     db.execute("BEGIN")
-    db.executemany("INSERT OR IGNORE INTO mapirano VALUES (?,?)", [(l, k) for l, k, *_ in nazivi])
+    db.executemany("INSERT OR IGNORE INTO mapirano VALUES (?,?)", [(l, k) for l, k, *_ in nazivi] + sjemenje)
     db.execute("COMMIT")
     ispis(f"uparivanje: pregledano {len(nazivi)} proizvoda, pogodaka {len(ops)}, novih na serveru {novih}")
 

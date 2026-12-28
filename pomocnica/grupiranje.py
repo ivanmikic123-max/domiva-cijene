@@ -53,6 +53,9 @@ MIN_PRIMJERA = 20              # dosljednost riječi vrijedi od toliko usporedbi
 OMJER_CIJENE_PROIZVODA = 2.5   # jedan lanac zna imati i dvostruku cijenu istog EAN-a (5 % slučajeva)
 OMJER_CIJENE_GRUPA = 2.0       # medijani dviju grupa istog proizvoda: 99 % unutar 2,2×
 TOLERANCIJA_PAKIRANJA = 0.01   # 925 ml ≠ 943 ml (nova formula); 0,33 l = 330 ml
+LANCI_KARTONA = {"metro"}       # karton pod istim nazivom kao komad prodaje samo veleprodaja
+PODMARKA_LANACA = 5            # podmarku (NUTELLA, KINDER) barem toliko lanaca upisuje kao cijelu marku
+PODMARKA_UDIO = 0.2            # … i kao marka je upisana u barem toliko proizvoda koji je imaju u nazivu
 
 
 def _bez_kvacica(t: str | None) -> str:
@@ -438,6 +441,7 @@ class Grupiranje:
         kao_marka = collections.Counter(t for x in P for t in set(x.tm))
         self.marke = {t for t, c in kao_marka.items()
                       if c >= 3 and len(t) >= 3 and c >= 0.5 * self.df0.get(t, 0)} | set(naucene.get("marke", ()))
+        self.marke |= self._podmarke(P, kao_marka)
         lanci_marke = collections.defaultdict(set)
         for x in P:
             for t in x.tm:
@@ -504,6 +508,42 @@ class Grupiranje:
                     r = (naj[1], naj[2])
             self._razdvojeno[t] = r
         return r
+
+    def _podmarke(self, P, kao_marka) -> set:
+        """Podmarka (Nutella, Kinder, Orbit, Fanta): riječ koju barem PODMARKA_LANACA lanaca upisuje kao cijelu
+        marku, a drugi je pišu samo u nazivu uz marku proizvođača (Ferrero, Wrigley, Coca-Cola), pa je kao marka
+        upisana u manje od pola proizvoda s tom riječi i pravilo prave marke je ne vidi (Ivan 28.12.: ista Nutella
+        u tri reda). Opisne riječi koje poneki lanac također upiše kao marku („PREMIUM", „POP", „ROYAL") u nazivima
+        stoje uz mnogo različitih marki; podmarka uz drugu marku većinom stoji uz istu (barem pola takvih
+        proizvoda) ili rijetko stoji uz ikoju (do 10 % proizvoda s tom riječi). Ta većinska marka je proizvođač
+        podmarke (self.roditelj: kinder → ferrero)."""
+        self.roditelj = {}
+        cijela = collections.defaultdict(set)
+        for x in P:
+            if len(x.tm) == 1:
+                cijela[x.tm[0]].add(x.l)
+        kand = {t for t, lanci in cijela.items()
+                if len(lanci) >= PODMARKA_LANACA and len(t) >= 3 and t not in self.marke
+                and kao_marka[t] >= PODMARKA_UDIO * self.df0.get(t, 0)}
+        if not kand:
+            return set()
+        uz_marku = collections.defaultdict(collections.Counter)
+        s_markom = collections.Counter()
+        for x in P:
+            druge = self.marke.intersection(x.tm)
+            if druge:
+                for t in kand.intersection(x.tn).difference(x.tm):
+                    s_markom[t] += 1
+                    uz_marku[t].update(druge)
+        out = set()
+        for t in kand:
+            prva = uz_marku[t].most_common(1)
+            if prva and prva[0][1] >= 0.5 * s_markom[t]:
+                out.add(t)
+                self.roditelj[t] = prva[0][0]
+            elif s_markom[t] <= 0.1 * self.df0.get(t, 0):
+                out.add(t)
+        return out
 
     def _pripremi(self, x: Proizvod):
         """Riječi profila i marka: upisana marka ulazi u riječi samo kad je naziv nema (distributer ne)."""
@@ -674,7 +714,13 @@ class Grupiranje:
                 b |= x.br
             fb.update(b)
         P.br = {t for t, c in fb.items() if c >= 0.3 * P.n} or set(fb)
-        cij = [min(x.c for x in xs if x.c) for xs in po_lancu.values() if any(x.c for x in xs)]
+        # cijena grupe: medijan najniže cijene po lancu, samo s pakiranjem većine (kad ga ima) — Metrov karton
+        # (30 × 30 g po 22,88 €) pod EAN-om komada inače digne medijan dvočlane grupe na 11,74 € pa se grupa ne
+        # spoji s istim komadom od 0,79 €
+        def cijene(svi):
+            return [min(c) for c in ([x.c for x in xs if x.c and (svi or x.q is None or isto_pakiranje((x.q, x.u), pak))]
+                                     for xs in po_lancu.values()) if c]
+        cij = (cijene(False) if pak else []) or cijene(True)
         P.c = statistics.median(cij) if cij else None
         prvi = [xs[0] for xs in po_lancu.values()]
         P.sp = collections.Counter(x.sp for x in prvi).most_common(1)[0][0]
@@ -758,6 +804,8 @@ class Grupiranje:
                 us = A.ini_sve.get(w[0] + v[0], ())
                 if w in us and any(u != w and self._slicno(v, u) for u in us) and any(self._jednako(v, b) for b in A.br):
                     return True
+        if self.roditelj and any(self.roditelj.get(b) in A.clan[w] for b in B.br):
+            return True                                    # proizvođač podmarke: tko piše KINDER, „piše" i FERRERO
         return False
 
     def _razlika(self, A: Profil, B: Profil, bf, nk, a_je_kandidat, suparnici=()) -> float:
@@ -910,7 +958,8 @@ class Grupiranje:
         return self._tezina(w, l) < 0.5  # piše je samo ovaj lanac: šum (dobavljač „COCA", „AWT") ili prava razlika
 
     def _kandidati(self, Q: Profil, iskljuci=None, uvjet=None) -> list:
-        if not Q.br or not Q.pak or len(Q.f) < 2:
+        # naziv od jedne riječi samo kad je ta riječ marka („Nutella, 400g"); „MLIJEKO 1L" ne
+        if not Q.br or not Q.pak or len(Q.f) < 2 and not Q.br.issuperset(Q.f):
             return []
         eani = set()
         for w in Q.trazi:
@@ -1038,10 +1087,13 @@ class Grupiranje:
     def _nadji_kartone(self, P) -> dict:
         """Karton istog artikla pod istim nazivom (Metro: „0,33L PIPI LIM NARANČADA" 1,14 € i 27,30 € = 24 komada):
         {(lanac, k) kartona: EAN komada}. Karton ide u red komada, gdje se vidi cijena komada (jeftiniji artikl lanca).
-        Samo s markom i kad je cijena točan višekratnik: igračke i odjeća istog općeg naziva nisu kartoni."""
+        Samo veleprodaja (LANCI_KARTONA), s markom i kad je cijena višekratnik cijene komada (do 3 %: karton ima
+        popust, „400G ZEBRANO ZAGORSKI MLINCI" 3,69 € i 26,50 € = 8 × 3,31 €). Metro piše veličinu u nazivu, pa je
+        skuplji artikl istog naziva karton; u ostalim lancima je drugi proizvod (Spar: „LEGO DVORAC HOGWARTS" 5 € i
+        199,99 €, odjeća, rasprodaja 0,10 €)."""
         po = collections.defaultdict(list)
         for x in P:
-            if x.e and x.c and x.br:
+            if x.e and x.c and x.br and x.l in LANCI_KARTONA:
                 po[(x.l, " ".join((x.n or "").upper().split()), x.q, x.u)].append(x)
         out = {}
         for v in po.values():
