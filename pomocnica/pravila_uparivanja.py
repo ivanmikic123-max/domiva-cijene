@@ -162,7 +162,7 @@ _ISKLJUCENJA = {
     # glatko brašno u receptu je bijelo pšenično (T-400…T-700, tip 0/00, manitoba, za pizzu);
     # crno, graham, pirovo, bezglutensko, bademovo… je drugo brašno
     "brasno_glatko": re.compile(
-        r"\b(crn[aoi]?|graham|integ[a-z]*|intg|int|pir|pirov[a-z]*|spelt[a-z]*|jecm[a-z]*|zob[a-z]*|razen[a-z]*|"
+        r"\b(crn[aoi]?|ostr[a-z]*|graham|integ[a-z]*|intg|int|pir|pirov[a-z]*|spelt[a-z]*|jecm[a-z]*|zob[a-z]*|razen[a-z]*|"
         r"heljd[a-z]*|kuk|kukur[a-z]*|riz[a-z]*|slanut[a-z]*|lecin[a-z]*|soj[a-z]*|badem[a-z]*|ljesnj[a-z]*|"
         r"kokos[a-z]*|ora[hs][a-z]*|pistac[a-z]*|kesten[a-z]*|buc[a-z]*|konoplj[a-z]*|lan|lanen[a-z]*|chia|"
         r"tapiok[a-z]*|krumpir[a-z]*|banan[a-z]*|rogac[a-z]*|amarant[a-z]*|kvinoj[a-z]*|quinoa|proso|prosen[a-z]*|lana|"
@@ -183,10 +183,10 @@ _ISKLJUCENJA = {
     # („ZA BOJANJE 6/1" 0,90 € su ukrasna)
     "jaja": re.compile(r"(\b(?:set|saren[a-z]*|veseli|visebojni|oslikavanj[a-z]*|pvc|visec[a-z]*|3d|mjerac|"
                        r"uskr[a-z]*|cokol[a-z]*|ovetti|lindor|golden|plisanac|bunny|asorted|assortiti|mini[a-z]*|ukv|"
-                       r"tekuc[a-z]*|zumanjak|pasteriz[a-z]*|plastic[a-z]*|zecev[a-z]*|sort[a-z]*|boj[a-z]*)\b|\d\s*cm\b)"),
+                       r"tekuc[a-z]*|zumanjak|pasteriz[a-z]*|plastic[a-z]*|zecev[a-z]*|sort[a-z]*|boj[a-z]*|punjen[a-z]*|staklen[a-z]*)\b|\d\s*cm\b)"),
     # rum za kolače je pravi rum; „RUM COLA", „RUM CREAM", „RUM KOKOS" (bomboni/liker), „RUM ŠEĆER" (aroma) nisu
     "rum": re.compile(r"\b(cola|coca|mix|cream|krem[a-z]*|punch|kokos[a-z]*|wafers?|bar|kugl[a-z]*|draz[a-z]*|stangl[a-z]*|"
-                      r"sec[a-z]*|arom[a-z]*|cok[a-z]*|choco[a-z]*|praline|bombon[a-z]*|desert[a-z]*|malibu)\b"),   # Malibu je liker
+                      r"sec[a-z]*|arom[a-z]*|cok[a-z]*|choco[a-z]*|praline|bombon[a-z]*|desert[a-z]*|malibu|mojito)\b"),   # Malibu je liker
     # čokolada za kuhanje je obična tamna ili „za kuhanje"; s lješnjacima, đumbirom, kokosom, okusom ili punjenjem
     # je čokolada za jelo, a medenjaci, vruća čokolada (napitak), Toblerone i lisnato tijesto nisu čokolada
     "cokolada_za_kuhanje": re.compile(
@@ -205,15 +205,18 @@ _ISKLJUCENJA = {
     "gljive_sampinjoni": re.compile(r"\b(panad[a-z]*|panko|pohan[a-z]*|punjen[a-z]*|rizot[a-z]*|peteljk[a-z]*|giana)\b"),
     "puding_prah": re.compile(r"\b(slag[a-z]*|cupic[a-z]*|casic[a-z]*|protein[a-z]*|danett[a-z]*|monte|"
                               r"1[02579]5\s*g|200\s*g|\d\s*x\s*\d+\s*g)(?![a-z])"),   # gotov puding u čašici
-    "lesnjak": re.compile(r"\b(cokolin[a-z]*|cokolad[a-z]*|kakao|liker[a-z]*|arom[a-z]*)\b"),   # „LJEŠNJAK ČOKOLINO" su žitarice
+    "lesnjak": re.compile(r"\b(cokolin[a-z]*|cokol[a-z]*|kakao|liker[a-z]*|arom[a-z]*|kiflic[a-z]*|roscic[a-z]*|kandi|tortic[a-z]*|"
+                          r"hit|dorina|mond|samo ti|twix|milka|syoss|manner|krokant|prutic[a-z]*|nadjev[a-z]*|respect)\b"),   # „LJEŠNJAK ČOKOLINO" su žitarice
     "orah": re.compile(r"\b(kokos[a-z]*|brazil[a-z]*|pekan[a-z]*|indijsk[a-z]*|makadam[a-z]*|kikirik[a-z]*|muskat[a-z]*|"
-                       r"liker[a-z]*|orahovac)\b"),   # „ORAH KOKOSOV", „Kokos orah"
+                       r"liker[a-z]*|orahovac|kiflic[a-z]*|ljusc[a-z]*|milic|nadjev[a-z]*|oblatn[a-z]*|prutic[a-z]*|pecan|seifer)\b"),
+    # „ORAH KOKOSOV", „Kokos orah"; orah u ljusci je pola ljuska, a kiflice i nadjev nisu orah
     "limun": re.compile(r"\b(radensk[a-z]*|studen[aeiu]?|jamnic[a-z]*|vod[aeiu]|mineraln[a-z]*|caj[a-z]*|ice|tea|tonic|"
                         r"cedevit[a-z]*|bombon[a-z]*)\b"),   # „RADENSKA LIMUN 1,5", „STUDENA LIMUN"
     "jabuka": re.compile(r"\b(pago|vindi|fis|stakl[a-z]*|slim|susen[a-z]*|suh[aei]|ocat|kriske|cedevit[a-z]*|"
                          r"0[.,]\d+(?!\d|\s*(?:kg|g)\b))"),   # „PAGO JABUKA 0,2STAKLO", „VINDI JABUKA 1/1 SLIM" su sok; „0,75 kg" ostaje
     "kakao": re.compile(r"\b(lumpi|chocomilk|choco|instant|napit[a-z]*|granul[a-z]*|cokolino|nesquik|benco|ovomaltin[a-z]*|"
-                        r"kakao krem[a-z]*|zitaric[a-z]*|moto)\b"),   # „KAKAO LUMPI" je napitak, „MOTO KAKAO 576 g" keks
+                        r"kakao krem[a-z]*|zitaric[a-z]*|moto|benquick|expres[a-z]*|ekspres|barcaffe|hot mix|dolce gusto|starbucks|"
+                        r"rolic[a-z]*|kolutic[a-z]*|prelj[a-z]*|brundo|secerom|jm|mt)\b"),   # „KAKAO LUMPI" je napitak, „MOTO KAKAO 576 g" keks
     "jogurt": re.compile(r"\b(jogobell[a-z]*|vocn[a-z]*|jagod[a-z]*|banan[a-z]*|breskv[a-z]*|visnj[a-z]*|borovnic[a-z]*|"
                          r"malin[a-z]*|vanilij[a-z]*|cokolad[a-z]*|musli|zitaric[a-z]*|protein[a-z]*)\b"),   # voćni jogurt
     # mak za kolače je zrno ili mljeveni; „MAK NADJEV", „MAK KOCKA", „MAK GIBANICA", „MAK BUKETIĆ" nisu
@@ -231,9 +234,51 @@ _ISKLJUCENJA = {
     # čips pod imenom umaka ili tortilje („CHIO KROKI KROKET KETCHUP", „CHIO TORTILLA HOT SAUCE")
     "kecap": re.compile(r"\b(chio|kroki|kroket|cubics|tip top|smoki|flips|grick[a-z]*)\b"),
     "tortilje": re.compile(r"\b(chio|chips|cips|nacho[a-z]*|cheese|salted|hot sauce)\b"),
-    "tabasco": re.compile(r"\b(chio|tortill[a-z]*|dip|salsa(?! picante)|chips|cips)\b"),   # „TABASCO SALSA PICANTE" ostaje
+    "tabasco": re.compile(r"\b(chio|tortill[a-z]*|dip|salsa(?! picante)|chips|cips|bbq|barbecue|kebab[a-z]*|slatk[a-z]*|sweet|mango|"
+                          r"burger[a-z]*|gyros|majonez[a-z]*)\b"),   # „TABASCO SALSA PICANTE" ostaje
     "instant_kava": re.compile(r"\b(\d\s*u\s*1|cappuccino|capuccino|kapucin[a-z]*|latte|mocha|frappe|cokolad[a-z]*|"
                                r"vanilij[a-z]*|karamel[a-z]*|ljesnj[a-z]*|irish|mix)(?![a-z])"),   # „KAVA INSTANT 3U1"
+    # recepti iz kuharica (28.12.2026.): novi sastojci i krivi proizvodi pod istim imenom
+    "konjak": re.compile(r"\b(cherry|liker[a-z]*|pastet[a-z]*|pralin[a-z]*|cok[a-z]*|bombon[a-z]*|cola|mix|arom[a-z]*)\b"),
+    "vermut": re.compile(r"\b(cok[a-z]*|espresso|mix|koktel[a-z]*|prosecc?o?|asti|pjenus[a-z]*|fiero|rose|cas[ae]|casic[a-z]*)\b"),
+    # u receptu je meso bez kosti: „KUNIĆ S GLAVOM", „KUNIĆ POLOVICA", „KUNIĆ 1-17% FANON" (hrana za kuniće) nisu
+    "kunic": re.compile(r"\b(glav(?:om|e|a)|polovic[a-z]*|cijel[a-z]*|cetvrt[a-z]*|rasjecen[a-z]*|pel[a-z]*|pojilic[a-z]*|fanon|tsh|"
+                        r"pet|pawer|mack[a-z]*|cat|mini|\d+\s*%)(?![a-z])"),
+    "veprovina": re.compile(r"\b(bresaol[a-z]*|tartuf[a-z]*|lovsk[a-z]*)\b"),
+    "srnetina": re.compile(r"\b(adv[a-z]*|training|kalup[a-z]*|cm|led|drven[a-z]*|beton[a-z]*)\b"),
+    "jeletina": re.compile(r"\b(pivo|cm|led|ker[a-z]*|bozic[a-z]*)\b"),
+    "konjetina": re.compile(r"\b(balz[a-z]*|gel|vin[aou]|gnojiv[a-z]*|kreker[a-z]*)\b"),
+    "grdobina": re.compile(r"\b(glav[a-z]*|obraz[a-z]*|jetr[a-z]*)\b"),
+    "sabljarka": re.compile(r"\b(cijel[a-z]*|glav[a-z]*|carpacc[a-z]*)\b"),
+    # „BAKALAR NA BIJELO", „BAKALAR BIANCO", „OSLIĆ A LA BAKALAR" su gotov namaz; suhi i sušeni je svoj sastojak
+    "bakalar": re.compile(r"\b(bijel[a-z]*|bianco|mantecat[a-z]*|tartufin[a-z]*|pikantin[a-z]*|crema|mamma|della|varivo|burger[a-z]*|"
+                          r"wanpy|cat|oslic[a-z]*|mjehur[a-z]*|glav[a-z]*|mediteransk[a-z]*|komsuhi|suh[iaou]|sus[a-z]*|pres[a-z]*)\b"),
+    "bakalar_suhi": re.compile(r"\b(bijel[a-z]*|bianco|mantecat[a-z]*|tartufin[a-z]*|crema|varivo|mjehur[a-z]*|ulj[eu])\b"),
+    "kobasica": re.compile(r"\b(buddy|susenj[a-z]*|parizer[a-z]*|pil|extra|pilec[a-z]*|purec[a-z]*|puret[a-z]*|posebn[a-z]*|zacin[a-z]*|vege|vegan[a-z]*|vegetarij[a-z]*|"
+                           r"slatk[a-z]*|cok[a-z]*|pas|pse|psi)\b"),
+    "kobasica_kranjska": re.compile(r"\b(pilec[a-z]*|purec[a-z]*|puret[a-z]*|zacin[a-z]*|vege|vegan[a-z]*|vegetarij[a-z]*|posn[a-z]*|"
+                                    r"sir|sirom|top)\b"),
+    # narezani ili na vagu; „PRŠUT S KOSTI", „ZA SUŠENJE", „OSTACI NAREZIVANJA" i kockice nisu kriške za recept
+    "prsut": re.compile(r"(?<!bez )\bkosti?\b|\b(sk|koljenic[a-z]*|susenj[a-z]*|neobrad[a-z]*|ostac[a-z]*|okrajc[a-z]*|kraj[a-z]*|kock[a-z]*|vrsak|polovic[a-z]*|cijel[a-z]*|krek[a-z]*|cips|grisin[a-z]*|sir|sirom|maslin[a-z]*|kruh[a-z]*)\b"),
+    "janjetina_but": re.compile(r"\b(do \d+\s*kg|tomi|mp|sp|trup[a-z]*|glav[a-z]*|buddy|gourmet|iznutric[a-z]*|jetr[a-z]*|dog|cat|pas|pse|psi)\b"),
+    # recepti traže meso bez kosti; „ZA SUŠENJE" je cijeli but
+    "svinjetina_but": re.compile(r"(?<!bez )\bkosti\b|\b(sk|mljeven[a-z]*|susenj[a-z]*|koljenic[a-z]*|kozom)\b"),
+    "svinjetina_lopatica": re.compile(r"(?<!bez )\bkosti\b|\b(sk|mljeven[a-z]*|susenj[a-z]*|koljenic[a-z]*|kozom)\b"),
+    # šlag u prahu su vrećice 36–170 g; „ŠLAG FIX" je učvršćivač, a „ŠLAG PJENA BRZO & FINO 250 g" gotovo vrhnje
+    "sladoled_prah": re.compile(r"\b(fix|slagfix|ucvrsc[a-z]*|fino|president|debic|dukat|pdt|profi|vasiljev|[2-9]\d0\s*g)(?![a-z])"),
+    "ananas_konzerva": re.compile(r"\b(suh[aeiou]?|susen[a-z]*|kandir[a-z]*|sok[a-z]*|nektar[a-z]*)\b"),
+    "ruzmarin_suhi": re.compile(r"\b(insalata|biljk[a-z]*|tegl[a-z]*|lonc[a-z]*|med|kob|kobas[a-z]*|sir|sirom|voda|svjez[a-z]*)\b"),
+    "dzem_sljiva": re.compile(r"\b(jabuk[a-z]*|visnj[a-z]*|marelic[a-z]*|cimet[a-z]*|cok[a-z]*|knedl[a-z]*|zut[aeiou]|11\s*kg)\b"),
+    "preljev_za_torte": re.compile(r"\b(crv|crven[a-z]*|jagod[a-z]*|cok[a-z]*|karamel[a-z]*|vanil[a-z]*|malin[a-z]*)\b"),
+    "pappardelle": re.compile(r"\b(ragu[a-z]*|umak[a-z]*|gotov[a-z]*|punjen[a-z]*)\b"),
+    "nar": re.compile(r"\b(dukatos|poli|jogurt[a-z]*|sok|caj[a-z]*)\b"),
+    "kadulja_svjeza": re.compile(r"\b(past[a-z]*|theiss|tbl|caj[a-z]*|bombon[a-z]*)\b"),
+    # „PAPRIKA REZANA 670 g ZORELA" je kisela, a pečena, smrznuta i svježe rezana nije
+    "kisele_paprike": re.compile(r"\b(pec|pecen[a-z]*|smrz[a-z]*|zamrz[a-z]*|frozen|pinguin|dimljen[a-z]*|mljeven[a-z]*|svjez[a-z]*|"
+                                 r"delikates[a-z]*|sirovin[a-z]*|rezana n|paprika zelena rezana$)\b"),
+    "borovica": re.compile(r"\b(borovnic[a-z]*|orbit|gran[ae]|dzem[a-z]*|sok|rakij[a-z]*|svijec[a-z]*|casi|ulje|eteric[a-z]*)\b"),
+    "cikorija": re.compile(r"\b(kav[a-z]*|franck?|instant|mljeven[a-z]*|napit[a-z]*|bianka|radic[a-z]*|presadnic[a-z]*|dalmat[a-z]*|"
+                           r"kudrav[a-z]*|djecj[a-z]*|psi|pse|friskies)\b"),
 }
 # Svježe voće pod imenom pića („JUICY BOROVNICA 0.195", „JANA JAGODA-GUAVA 0.5", „VINDI VIŠNJA 1/1 SLIM")
 _PICE_OD_VOCA = re.compile(
@@ -316,7 +361,7 @@ _RIBA_PRERADJENO = _r(
 # Svježa riba i plodovi mora: ni dimljeno, ni u ulju / konzervi, ni u tijestu („DAGNJE DIMLJ. U ULJU",
 # „SKUSA FILETI MASLINOVO ULJE 105 G" (Ivan 27.12.2026.), „Kozice u hrskavom tijestu"). Inćuni, tuna u konzervi i bakalar se tako i prodaju (recepti sa skušom i srdelama traže svježe).
 RIBA_SVJEZA = {"oslic_file", "losos_file", "lignje", "skampi", "brancin", "orada", "tuna_svjeza", "dagnje", "sipa",
-               "hobotnica", "pastrva", "som", "saran", "skusa", "srdela"}
+               "hobotnica", "pastrva", "som", "saran", "skusa", "srdela", "grdobina", "sabljarka", "hlap"}
 _RIBA_NIJE_SVJEZA = _r(r"\bdimlj", r"\bdim\b", r"\bu ulju\b", r"\bulju\b", r"\bulje\b", r"\bkonzerv", r"\blimenk", r"\btijest",
                        r"\bhrskav", r"\bmarinir", r"\bsalamur", r"\bporcij")
 
@@ -460,7 +505,7 @@ _OBLICI_NAZIVA = [("sus", re.compile(r"\b(sus|osus|polusus)")), ("smrz", re.comp
                   ("pecen", re.compile(r"\bpecen")), ("dimlj", re.compile(r"\bdimlj"))]
 # Sastojak-kandidat samo uz ovu riječ u nazivu (dimljena paprika nije Ljuta paprika).
 _TRAZI = {"ljuta_paprika": re.compile(r"\b(ljut|lj\b|chil|cili|cayen|pikant|hot\b|feferon)"),
-          "cili_pahuljice": re.compile(r"\bpahulj")}
+          "cili_pahuljice": re.compile(r"\bpahulj"), "pelati": re.compile(r"\b(pelat|ogulj|oljust|konz)")}
 
 
 def _slicna_oblik(t, w):
@@ -523,6 +568,18 @@ def preradjeni_za(naziv, razlog, parovi, kod_svjezeg="", kat_lanca=None, tudje=N
     return najbolji
 
 
+# Svježa rajčica i paprika nisu one iz limenke i staklenke („RAJČICA SJECK. 400 g", „PAPRIKA FILE CRVENA 680 G"). Gleda se tek
+# nakon općih pravila, da proizvod prvo dobije priliku pripasti prerađenom obliku (pasirana, koncentrat, kisele paprike).
+_NIJE_SVJEZE = {
+    "rajcica": re.compile(r"\b(sje|sjec[a-z]*|passir|pasir[a-z]*|pasta|kon|konc[a-z]*|ogulj[a-z]*|sicilian[a-z]*|pizz[a-z]*|"
+                          r"mozz[a-z]*|cirio|mutti|polli|pago|coppola|rosso ?gargano|kim|bosiljk[a-z]*|pomodor[a-z]*|srz|"
+                          r"susen[a-z]*|pelat[a-z]*|soku)\b"),
+    "paprika": re.compile(r"(\b(?:fil|file|fi|cijel[a-z]*|rezan[a-z]*|rez|plosk[a-z]*|marinir[a-z]*|dimljen[a-z]*|delikates[a-z]*|"
+                          r"pasteriz[a-z]*|ocijed[a-z]*|ocj|oc|pec|pecen[a-z]*|zorela|citres|doora|vitamink[a-z]*|zvijezd[a-z]*|"
+                          r"f1|pinguin|frozen|smrz[a-z]*|zamrz[a-z]*|peppad|sirovin[a-z]*)\b|\d\s*g?\s*/\s*\d{3})"),
+}
+
+
 def odbij(naziv, alias, kat_sastojka=None, kat_lanca=None, kod=None):
     """Razlog zašto proizvod NIJE taj sastojak, ili None (pravila 1–4; pravilo 5 je uzi_sastojak).
     Razlog pravila 3 (prerađeno, a sastojak je svjež) počinje s „prerađeno, a sastojak je svjež".
@@ -575,6 +632,9 @@ def odbij(naziv, alias, kat_sastojka=None, kat_lanca=None, kod=None):
             r = _izvan_aliasa(_PRERADJENO, naziv, alias, True)
             if r:
                 return f"prerađeno, a sastojak je svjež („{r}\")"
+            r = _NIJE_SVJEZE[kod].search(naziv) if kod in _NIJE_SVJEZE else None
+            if r:
+                return f"prerađeno, a sastojak je svjež („{r.group(0)}\")"
             g = _grama_u_nazivu(naziv)
             if g is not None and ((kat_sastojka == "svjeze-zacinsko-bilje" and g <= 15 and kod not in _SUHO_SMIJE)
                                   or (kod in _SVJEZE_GLJIVE and g <= 50)):
